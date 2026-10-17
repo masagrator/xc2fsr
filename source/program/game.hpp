@@ -134,6 +134,8 @@ namespace game {
     // Reference 20.59
     constexpr uintptr_t PresentInterval = 0xB75C40, PresentIntervalApplied = 0xB75C44;
     constexpr uintptr_t TitleMenu_Update = 0x48A04C;   // Reference 20.100
+    // Reference 20.108
+    constexpr uintptr_t Movie_Open = 0x191E54, Movie_OpenSized = 0x192070, Movie_Close = 0x191F64, Movie_IsPlaying = 0x192434;
     // Reference 20.102
     constexpr uintptr_t DevGraph_GetFrameSyncSec = 0x6A36BC, FrameSec = 0xEA538C;
     // Reference 20.105

@@ -768,6 +768,28 @@ namespace fg::backend {
 
     void* DataMemory(size_t bytes, size_t align, NVNbufferAddress* gpu) { return DataAlloc(bytes, align, gpu); }
 
+    // Reference 9.60
+    bool RegisterTexture(const NVNtexture* t, int* texId, int* imgId) {
+        *texId = NewDescriptor();
+        if (*texId < 0) return false;
+        nvn.TexturePoolRegisterTexture(&texturePool, *texId, t, nullptr);
+        *imgId = -1;
+        if (nvn.TextureGetFlags(t) & NVN_TEXTURE_FLAGS_IMAGE) {
+            *imgId = NewDescriptor();
+            if (*imgId < 0) return false;
+            static NVNtextureView level0;
+            nvn.TextureViewSetDefaults(&level0);
+            nvn.TextureViewSetLevels(&level0, 0, 1);
+            nvn.TexturePoolRegisterImage(&texturePool, *imgId, t, &level0);
+        }
+        return true;
+    }
+    void BindPools(NVNcommandBuffer* c) {
+        nvn.CommandBufferSetTexturePool(c, &texturePool);
+        nvn.CommandBufferSetSamplerPool(c, &samplerPool);
+    }
+    int LinearSampler() { return reservedSmp; }
+
 #ifdef XC2FSR_DEBUG
 #include "debug/fg_backend_debug_api.inc"
 #endif

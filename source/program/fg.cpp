@@ -139,6 +139,20 @@ namespace fg {
         size_t ownBytes = 0;                       // Reference 7.29
         size_t ownPoolBytes = 0;
         uint8_t* windowMemory = nullptr;           // Reference 7.152
+        // Reference 7.162
+        uint8_t* uiMemory = nullptr;
+        size_t uiBytes = 0;
+        bool uiFull = false;
+        NVNmemoryPool uiPool, uiCodePool;
+        NVNtexture hudCap[2], genFull[2][MAX_GEN];
+        int hudCapTex[2] = {-1, -1}, genFullImg[2][MAX_GEN], genTexId[2][MAX_GEN];
+        NVNprogram uiProgram;
+        int32_t* uiCb = nullptr;
+        NVNbufferAddress uiCbGpu = 0;
+        struct WinTexId { const NVNtexture* t; int id; } winTexIds[MAX_WINDOW_TEXTURES] = {};
+        int prevIndex = -1;          // Reference 7.163
+        bool prevValid = false;
+        volatile bool capturedFull = false;
         size_t windowBytes = 0;
         int ownW = 0, ownH = 0, ownFormat = 0, ownFlags = 0, ownTarget = 0;
         const NVNwindowBuilder* ownBuilder = nullptr;
@@ -165,6 +179,7 @@ namespace fg {
             NVNcopyRegion overlay[3];   // Reference 7.40
             int overlayCount;           // Reference 7.41
             NVNcopyRegion visible;      // Reference 7.42
+            bool full;                  // Reference 7.164
         };
         Job jobs[JOBS];
         std::atomic<uint64_t> pushed{0}, sent{0};   // Reference 7.43
@@ -340,7 +355,8 @@ namespace fg {
                         WaitGap(j.gap[k]);
                         const uint64_t before = lastLatch;
                         XDBG(if (DebugSendTest(j, k)) {} else)   // Reference 7.68
-                        SendImage(genSets[j.set][k], displayW, displayH, k == 0 ? &j.ready : nullptr, nullptr, &j.visible, gameTex[j.gameIndex], j.overlay, j.overlayCount);
+                        if (j.full) SendImage(&genFull[j.set][k], j.visible.width, j.visible.height, k == 0 ? &j.ready : nullptr, nullptr, &j.visible, gameTex[j.gameIndex], j.overlay, j.overlayCount);   // Reference 7.165
+                        else SendImage(genSets[j.set][k], displayW, displayH, k == 0 ? &j.ready : nullptr, nullptr, &j.visible, gameTex[j.gameIndex], j.overlay, j.overlayCount);
                         nvnhook::ReportShown(&paceQueue, ownWindow);   // Reference 7.69
                         WaitShown();
                         if (before && lastLatch - before > period * j.gap[k] + period / 2) { XDBG(pst.genLate++;) stGenLate.fetch_add(1, std::memory_order_relaxed); }
@@ -485,6 +501,65 @@ namespace fg {
 
         void MemoryCallback(NVNcommandBuffer* cb, NVNcommandBufferMemoryEvent event, size_t minSize, void*);
 
+        // Reference 7.167
+        constexpr uint32_t Fnv(const char* t) { uint32_t h = 0x811C9DC5u; for (; *t; t++) h = (h ^ (uint8_t)*t) * 0x01000193u; return h; }
+        constexpr uint32_t UI_CODE_BYTES = 1024, UI_CODE_CRC = 0xc9a78836u, UI_CONTROL_BYTES = 2120, UI_CONTROL_CRC = 0x447e4246u;
+        bool UiFullInit() {
+            if (!uiMemory) return false;
+            NVNdevice* device = nvnhook::Device();
+            uint8_t* code = codeMemory + backend::ShaderCodeBytes();
+            uint8_t* control = controlMemory + ((backend::ShaderControlBytes() + 0xFF) & ~(size_t)0xFF);
+            if (backend::ShaderCodeBytes() + 0x1000 > CODE_BYTES || (size_t)(control - controlMemory) + UI_CONTROL_BYTES > CONTROL_BYTES) { XLOG("fg: full-size UI: no shader memory\n"); return false; }
+            if (!fsr::LoadShader(Fnv("fg/xc2fsr_ui_full.code.bin"), code, UI_CODE_BYTES, UI_CODE_CRC XDBG(, "fg/xc2fsr_ui_full", ".code.bin")) ||
+                !fsr::LoadShader(Fnv("fg/xc2fsr_ui_full.control.bin"), control, UI_CONTROL_BYTES, UI_CONTROL_CRC XDBG(, "fg/xc2fsr_ui_full", ".control.bin"))) {
+                XLOG("fg: full-size UI: shader missing or from another version\n"); return false;
+            }
+            NVNmemoryPoolBuilder b;
+            nvn.MemoryPoolBuilderSetDefaults(&b);
+            nvn.MemoryPoolBuilderSetDevice(&b, device);
+            nvn.MemoryPoolBuilderSetFlags(&b, NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED | NVN_MEMORY_POOL_FLAGS_SHADER_CODE);
+            nvn.MemoryPoolBuilderSetStorage(&b, code, 0x1000);
+            if (!nvn.MemoryPoolInitialize(&uiCodePool, &b)) { XLOG("fg: full-size UI: shader pool failed\n"); return false; }
+            NVNshaderData stage{nvn.MemoryPoolGetBufferAddress(&uiCodePool), control};
+            if (!nvn.ProgramInitialize(&uiProgram, device) || !nvn.ProgramSetShaders(&uiProgram, 1, &stage)) { XLOG("fg: full-size UI: program failed\n"); return false; }
+            if (!InitPool(&uiPool, NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED, uiMemory, uiBytes)) { XLOG("fg: full-size UI: memory pool failed\n"); return false; }
+            size_t at = 0;
+            auto make = [&](NVNtexture* t, int flags) -> bool {
+                NVNtextureBuilder tb;
+                nvn.TextureBuilderSetDefaults(&tb);
+                nvn.TextureBuilderSetDevice(&tb, device);
+                nvn.TextureBuilderSetFlags(&tb, flags);
+                nvn.TextureBuilderSetTarget(&tb, NVN_TEXTURE_TARGET_2D);
+                nvn.TextureBuilderSetFormat(&tb, (NVNformat)windowFormat);
+                nvn.TextureBuilderSetSize2D(&tb, winW, winH);
+                size_t align = nvn.TextureBuilderGetStorageAlignment(&tb);
+                if (!align) align = 0x1000;
+                at = (at + align - 1) & ~(align - 1);
+                const size_t size = nvn.TextureBuilderGetStorageSize(&tb);
+                if (!size || at + size > uiBytes) { XLOG("fg: full-size UI: textures don't fit (0x%lx of 0x%lx bytes)\n", (unsigned long)(at + size), (unsigned long)uiBytes); return false; }
+                nvn.TextureBuilderSetStorage(&tb, &uiPool, (ptrdiff_t)at);
+                at += size;
+                return nvn.TextureInitialize(t, &tb);
+            };
+            int unused = -1;
+            for (int i = 0; i < 2; i++)
+                if (!make(&hudCap[i], 0) || !backend::RegisterTexture(&hudCap[i], &hudCapTex[i], &unused)) { XLOG("fg: full-size UI: HUD-less texture failed\n"); return false; }
+            for (int set = 0; set < pipeline; set++)
+                for (int k = 0; k < genCount; k++)
+                    if (!make(&genFull[set][k], NVN_TEXTURE_FLAGS_IMAGE) || !backend::RegisterTexture(&genFull[set][k], &unused, &genFullImg[set][k]) || genFullImg[set][k] < 0 ||
+                        !backend::RegisterTexture(genSets[set][k], &genTexId[set][k], &unused)) { XLOG("fg: full-size UI: output texture failed\n"); return false; }
+            uiCb = static_cast<int32_t*>(backend::DataMemory((size_t)CMD_SLOTS * MAX_GEN * 256, 256, &uiCbGpu));
+            if (!uiCb) { XLOG("fg: full-size UI: no constant memory\n"); return false; }
+            XLOG("fg: full-size UI over generated frames: %dx%d, 0x%lx of 0x%lx bytes\n", winW, winH, (unsigned long)at, (unsigned long)uiBytes);
+            return true;
+        }
+        int WindowTexId(const NVNtexture* t) {   // Reference 7.168
+            for (WinTexId& w : winTexIds) if (w.t == t) return w.id;
+            for (WinTexId& w : winTexIds)
+                if (!w.t) { int unused = -1; if (!backend::RegisterTexture(t, &w.id, &unused)) return -1; w.t = t; return w.id; }
+            return -1;
+        }
+
         bool Init(int maxRenderW, int maxRenderH) {
             if (state == St::Ready) return true;
             if (state == St::Failed) return false;
@@ -520,6 +595,7 @@ namespace fg {
                 for (int k = 0; k < genCount; k++) genSets[set][k] = backend::TextureOf(generatedRes[set][k]);
             if (pipeline < 2) for (int k = 0; k < genCount; k++) genSets[1][k] = genSets[0][k];
             generated = gens[0];
+            uiFull = UiFullInit();   // Reference 7.169
             XLOG("fg: ready, display %dx%d format 0x%x, max render %dx%d, textures 0x%lx of 0x%lx bytes\n", displayW, displayH, windowFormat,
                  maxRenderW, maxRenderH, (unsigned long)backend::TextureBytesUsed(), (unsigned long)(textureBytes - ownBytes));
             state = St::Ready;
@@ -630,6 +706,15 @@ namespace fg {
                 ok = ok && cmdStorage[i][k] && ctrlStorage[i][k];
             }
         if (!ok) { XLOG("frame generation: not enough memory in the game's heap: off\n"); return; }
+        {   // Reference 7.170
+            const size_t w = fsr::Settings().output1080p ? 1920 : 1280, h = fsr::Settings().output1080p ? 1152 : 768;
+            uiBytes = ((w * h * 4 + 0x20000) * (size_t)(2 + pipeline * genCount) + 0x1FFFFF) & ~(size_t)0x1FFFFF;
+            uintptr_t a = 0;
+            if (R_SUCCEEDED(nn::os::AllocateMemoryBlock(&a, uiBytes)) && a) uiMemory = reinterpret_cast<uint8_t*>(a);
+            else uiMemory = take(uiBytes, 0x10000);
+            XLOG("frame generation: full-size UI %lu MB %s\n", (unsigned long)(uiBytes >> 20), uiMemory ? (a ? "outside the C heap" : "from the C heap") : "not available");
+            if (!uiMemory) uiBytes = 0;
+        }
         memset(ofStorage, 0, sizeof(FfxOpticalflowContext_Private));
         memset(fiStorage, 0, sizeof(FfxFrameInterpolationContext_Private));
         ofContext = reinterpret_cast<FfxOpticalflowContext*>(ofStorage);
@@ -815,7 +900,10 @@ namespace fg {
         // Reference 7.108
         if (n != cfg.fgHudlessDraw || state != St::Ready || capturedWindow >= 0 || !fps::FrameGenerationWanted()) return;
         nvn.CommandBufferBarrier(cmd, NVN_BARRIER_ORDER_FRAGMENTS_BIT | NVN_BARRIER_INVALIDATE_TEXTURE_BIT);
-        CopyRegion(cmd, windowTextures[t->window], Visible(), hudless, Display());
+        const NVNcopyRegion vis = Visible();
+        capturedFull = uiFull;
+        if (uiFull) CopyRegion(cmd, windowTextures[t->window], vis, &hudCap[(frames + 1) & 1], NVNcopyRegion{0, 0, 0, vis.width, vis.height, 1});   // Reference 7.166
+        else CopyRegion(cmd, windowTextures[t->window], vis, hudless, Display());
         nvn.CommandBufferBarrier(cmd, NVN_BARRIER_ORDER_PRIMITIVES_BIT);   // Reference 7.109
         capturedWindow = t->window;
     }
@@ -878,7 +966,7 @@ namespace fg {
             return s;
         }
 
-        void PushJob(NVNqueue* queue, int index, bool generate, const Schedule* schedule = nullptr, int genFrames = 1) {
+        void PushJob(NVNqueue* queue, int index, bool generate, const Schedule* schedule = nullptr, int genFrames = 1, bool full = false) {
             const uint64_t seq = pushed.load(std::memory_order_relaxed) + 1;
             Job& j = jobs[(seq - 1) % JOBS];
             j.gameIndex = index;
@@ -888,6 +976,7 @@ namespace fg {
             for (int i = 0; i <= MAX_GEN; i++) j.gap[i] = schedule ? schedule->gap[i] : 1;
             j.overlayCount = menu::DrawnRects(j.overlay, 3);
             j.visible = Visible();
+            j.full = generate && full;
             nvn.QueueFenceSync(queue, &j.ready, NVN_SYNC_CONDITION_ALL_GPU_COMMANDS_COMPLETE, 0);
             nvn.QueueFlush(queue);
             lastUse[index] = seq;
@@ -901,8 +990,10 @@ namespace fg {
         const fsr::Config& cfg = fsr::Settings();
         [[maybe_unused]] const int draws = windowDraws;
         const int captured = capturedWindow;
+        const bool capFull = capturedFull;
         windowDraws = 0;
         capturedWindow = -1;
+        capturedFull = false;
         frames++;
         UpdateCutsceneRate(frames);
         XDBG(if (cfg.log && logLeft > 0) { XLOG("fg: frame %u:%d window draws, HUD-less from %d, present %d\n", frames, draws, captured, index); logLeft--; })
@@ -926,7 +1017,7 @@ namespace fg {
                 nvn.QueueFenceSync(queue, &uReady, NVN_SYNC_CONDITION_ALL_GPU_COMMANDS_COMPLETE, 0);
                 nvn.QueueFlush(queue);
                 uPending = true;
-                lastGenerated = false; XDBG(prevEndNs = 0; lastExitTick = 0;)
+                lastGenerated = false; prevValid = false; XDBG(prevEndNs = 0; lastExitTick = 0;)
                 droppedNoFsr++;
                 return true;
             }
@@ -943,7 +1034,7 @@ namespace fg {
             XDBG(waitTicks[2] += Ticks() - t1;)
         }
         if (!fps::FrameGenerationWanted() || !haveInputs || index < 0 || index >= windowTextureCount || !nvnhook::ProcsReady()) {
-            if (own) { lastGenerated = false; XDBG(prevEndNs = 0; lastExitTick = 0;) PushJob(queue, index, false); return true; }
+            if (own) { lastGenerated = false; prevValid = false; XDBG(prevEndNs = 0; lastExitTick = 0;) PushJob(queue, index, false); return true; }
             RestoreInterval(window);
             lastGenerated = false;
             XDBG(prevEndNs = 0; lastExitTick = 0;)
@@ -990,8 +1081,17 @@ namespace fg {
         nvn.CommandBufferBarrier(cb, NVN_BARRIER_ORDER_FRAGMENTS_BIT | NVN_BARRIER_INVALIDATE_TEXTURE_BIT);
         if (!own) ScaledCopy(cb, back, winW, winH, realFull, winW, winH);   // Reference 7.130
         if (own || realFull != real) CopyRegion(cb, back, Visible(), real, Display());
+        // Reference 7.171
+        const bool full = own && uiFull;
+        const int cur = (int)(frames & 1);
+        bool hudlessOk = captured == index && capFull == full;   // Reference 7.131
+        if (full) {
+            const NVNcopyRegion v = Visible(), at0{0, 0, 0, v.width, v.height, 1};
+            if (hudlessOk) CopyRegion(cb, &hudCap[cur], at0, hudless, Display());
+            else { CopyRegion(cb, back, v, &hudCap[cur], at0); CopyRegion(cb, back, v, hudless, Display()); }
+            hudlessOk = true;
+        }
         nvn.CommandBufferBarrier(cb, NVN_BARRIER_ORDER_PRIMITIVES_BIT | NVN_BARRIER_INVALIDATE_TEXTURE_BIT);
-        const bool hudlessOk = captured == index;   // Reference 7.131
         const FfxSurfaceFormat format = backend::FormatOf(windowFormat);
         const FfxResource color = backend::Texture(real, format, false, L"xc2fsr_real");
         const FfxResource colorHudless = hudlessOk ? backend::Texture(hudless, format, false, L"xc2fsr_hudless") : color;
@@ -1018,8 +1118,8 @@ namespace fg {
         fi.commandList = cb;
         fi.displaySize = {(uint32_t)displayW, (uint32_t)displayH};
         fi.renderSize = {(uint32_t)in.renderW, (uint32_t)in.renderH};
-        fi.currentBackBuffer = color;
-        fi.currentBackBuffer_HUDLess = hudlessOk ? colorHudless : FfxResource{};
+        fi.currentBackBuffer = full ? colorHudless : color;   // Reference 7.172
+        fi.currentBackBuffer_HUDLess = hudlessOk && !full ? colorHudless : FfxResource{};
         fi.output = backend::Texture(generated, format, true, L"xc2fsr_generated");
         // Reference 7.135
         int genFrames = own ? genCount : 1;
@@ -1060,6 +1160,7 @@ namespace fg {
         xc2fsr_call_on_stack(FrameOnStack, &job, stack + STACK_BYTES);
         nvn.CommandBufferBarrier(cb, NVN_BARRIER_ORDER_PRIMITIVES_BIT | NVN_BARRIER_INVALIDATE_TEXTURE_BIT);
         const bool dispatched = job.ofResult == FFX_OK && job.fiResult == FFX_OK;
+        bool composited = false;
         XDBG(DebugProbeAllRecord(cb);)   // Reference 7.140
         if (dispatched) {
             // Reference 7.141
@@ -1067,6 +1168,30 @@ namespace fg {
             const float opaque[4] = {0.0f, 0.0f, 0.0f, 1.0f};
             for (int k = 0; k < genFrames; k++) nvn.CommandBufferClearTexture(cb, outs[k], nullptr, &region, opaque, NVN_CLEAR_COLOR_MASK_A_BIT);
             nvn.CommandBufferBarrier(cb, NVN_BARRIER_ORDER_PRIMITIVES_BIT | NVN_BARRIER_INVALIDATE_TEXTURE_BIT);
+            const int curReal = full ? WindowTexId(back) : -1;
+            if (curReal >= 0) {   // Reference 7.173
+                composited = true;
+                NVNdevice* device = nvnhook::Device();
+                const int smp = backend::LinearSampler();
+                const bool prevOk = prevValid && prevIndex >= 0 && prevIndex != index && !reset;
+                const int prevReal = prevOk ? WindowTexId(windowTextures[prevIndex]) : -1;
+                backend::BindPools(cb);
+                nvn.CommandBufferBindProgram(cb, &uiProgram, NVN_SHADER_STAGE_COMPUTE_BIT);
+                for (int k = 0; k < genFrames; k++) {
+                    const bool useNew = prevReal < 0 || job.times[k] >= 0.5f || genFrames == 1;   // Reference 7.174
+                    int32_t* c = uiCb + ((size_t)slot * MAX_GEN + k) * 64;
+                    c[0] = vis.width; c[1] = vis.height; c[2] = vis.xoffset; c[3] = vis.yoffset;
+                    float* f = reinterpret_cast<float*>(c + 4);
+                    f[0] = 1.0f / (float)vis.width; f[1] = 1.0f / (float)vis.height; f[2] = f[3] = 0.0f;
+                    nvn.CommandBufferBindTexture(cb, NVN_SHADER_STAGE_COMPUTE, 0, nvn.DeviceGetTextureHandle(device, genTexId[set][k], smp));
+                    nvn.CommandBufferBindTexture(cb, NVN_SHADER_STAGE_COMPUTE, 1, nvn.DeviceGetTextureHandle(device, useNew ? curReal : prevReal, smp));
+                    nvn.CommandBufferBindTexture(cb, NVN_SHADER_STAGE_COMPUTE, 2, nvn.DeviceGetTextureHandle(device, hudCapTex[useNew ? cur : cur ^ 1], smp));
+                    nvn.CommandBufferBindImage(cb, NVN_SHADER_STAGE_COMPUTE, 0, nvn.DeviceGetImageHandle(device, genFullImg[set][k]));
+                    nvn.CommandBufferBindUniformBuffer(cb, NVN_SHADER_STAGE_COMPUTE, 4, uiCbGpu + ((size_t)slot * MAX_GEN + k) * 256, 256);
+                    nvn.CommandBufferDispatchCompute(cb, (vis.width + 7) / 8, (vis.height + 7) / 8, 1);
+                }
+                nvn.CommandBufferBarrier(cb, NVN_BARRIER_ORDER_PRIMITIVES_BIT | NVN_BARRIER_INVALIDATE_TEXTURE_BIT | NVN_BARRIER_INVALIDATE_SHADER_BIT);
+            }
             XDBG(DebugProbeRows(cb, outs[0]);)   // Reference 7.142
         }
         if (dispatched && !own) CopyRegion(cb, generated, Display(), back, Visible());   // Reference 7.143
@@ -1087,7 +1212,8 @@ namespace fg {
                 XLOG("fg: dispatch failed (optical flow 0x%x, interpolation 0x%x): frame generation off\n", (unsigned)job.ofResult, (unsigned)job.fiResult);
                 state = St::Failed;
             }
-            PushJob(queue, index, dispatched, &schedule, genFrames);
+            PushJob(queue, index, dispatched, &schedule, genFrames, composited);
+            prevIndex = index; prevValid = composited;   // Reference 7.175
             XDBG(DebugProbeAllLog();
                  const uint64_t doneTick = Ticks(); pace.fgCpuMs += (double)(doneTick - enterTick) / 19200.0; lastExitTick = doneTick; pace.frames++;)
             active = dispatched;
@@ -1140,7 +1266,7 @@ namespace fg {
     float RefreshHz() { return (pacerReady || monitorOn) && vsync.ok && period ? (float)TICK_HZ / (float)period : 60.0f; }
     void StartRefreshMonitor() {
         static bool tried = false;
-        if (tried || booted) return;
+        if (tried || booted || pacerReady) return;   // Reference 7.159
         tried = true;
         if (!VsyncInit()) return;
         auto* thread = reinterpret_cast<nn::os::ThreadType*>(monitorThreadStorage);

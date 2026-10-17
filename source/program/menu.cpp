@@ -645,10 +645,12 @@ namespace menu {
         if (!padHooked) return pad::Held();
         nn::hid::NpadFullKeyState full{};
         nn::hid::NpadHandheldState handheld{};
+        nn::hid::NpadJoyDualState joyDual{};   // Reference 26.100
         const uint32_t player1 = 0, handheldId = 0x20;
         PadFullKey::Orig(&full, player1);
         PadHandheld::Orig(&handheld, handheldId);
-        return full.buttons | handheld.buttons;
+        PadJoyDual::Orig(&joyDual, player1);
+        return full.buttons | handheld.buttons | joyDual.buttons;
     }
 
     void OnWindowTextures(int count, NVNtexture* const* textures) {

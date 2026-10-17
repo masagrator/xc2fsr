@@ -205,6 +205,29 @@ namespace fps {
                 Orig(on, id);
             }
         };
+        // Reference 13.59
+        void* movieManager = nullptr;
+        volatile bool movieOpen = false;
+        HOOK_DEFINE_TRAMPOLINE(MovieOpen) {
+            static void Callback(void* mgr, void* alloc, uint32_t flags) {
+                Orig(mgr, alloc, flags);
+                movieManager = mgr; movieOpen = true;
+                XDBG(if (fsr::Settings().log) XLOG("movie open\n");)
+            }
+        };
+        HOOK_DEFINE_TRAMPOLINE(MovieOpenSized) {
+            static void Callback(void* mgr, void* alloc, int w, int h, uint32_t flags) {
+                Orig(mgr, alloc, w, h, flags);
+                movieManager = mgr; movieOpen = true;
+                XDBG(if (fsr::Settings().log) XLOG("movie open %dx%d\n", w, h);)
+            }
+        };
+        HOOK_DEFINE_TRAMPOLINE(MovieClose) { static void Callback(void* mgr) { Orig(mgr); if (mgr == movieManager) movieOpen = false; } };
+        bool MoviePlaying() {
+            if (!movieOpen || !movieManager) return false;
+            using IsPlaying = bool (*)(void*);
+            return reinterpret_cast<IsPlaying>(game::Main() + game::Movie_IsPlaying)(movieManager);
+        }
         bool serialActive = false;
         uint8_t savedThreadRender = 1;
         HOOK_DEFINE_INLINE(ThreadRenderRead) {
@@ -251,7 +274,11 @@ namespace fps {
         RenderSpeed::InstallAtOffset(game::DrMan_SpeedStoreB);
         ThreadRenderRead::InstallAtOffset(game::RunSingle_ThreadRenderRead);   // Reference 13.32
         BeforeUpdate::InstallAtOffset(game::RunSingle_BeginUpdateCall);
-        if (cfg.frameGeneration) DispLoading::InstallAtOffset(game::MenuFade_DispLoading);
+        if (cfg.frameGeneration) {
+            DispLoading::InstallAtOffset(game::MenuFade_DispLoading);
+            MovieOpen::InstallAtOffset(game::Movie_Open); MovieOpenSized::InstallAtOffset(game::Movie_OpenSized);   // Reference 13.60
+            MovieClose::InstallAtOffset(game::Movie_Close);
+        }
         DrManEnd::InstallAtOffset(game::DrMan_End);
         XDBG(DrMeasure::InstallAtOffset(game::DrMeasured);)   // Reference 13.33
         XLOG("frame rate: unlocked, fg_mode %d\n", cfg.fgMode);
@@ -296,7 +323,9 @@ namespace fps {
         XDBG(if (was != cutscene && cfg.log) XLOG("cutscene %s\n", cutscene ? "starts" : "ends");)
         XDBG(const bool wasWanted = fgWanted;)
         // Reference 13.37
-        fgWanted = fg::Enabled() && !cfg.fgOffNow && cfg.mode == fsr::MODE_FSR && !loadingIcon &&
+        const bool movie = cfg.frameGeneration && MoviePlaying();   // Reference 13.61
+        XDBG(static bool wasMovie = false; if (movie != wasMovie && cfg.log) XLOG("movie %s\n", movie ? "playing: no frame generation" : "stopped"); wasMovie = movie;)
+        fgWanted = fg::Enabled() && !cfg.fgOffNow && cfg.mode == fsr::MODE_FSR && !loadingIcon && !movie &&
                    (cfg.fgMode == 0 || (cfg.fgMode == 1 && cutscene));   // Reference 13.38
         XDBG(if (wasWanted != fgWanted && cfg.log) XLOG("fg: wanted %s (fg_mode %d)\n", fgWanted ? "on" : "off", cfg.fgMode);)
         unlocked = hooked;

@@ -19,6 +19,5 @@ namespace xlog {
 #define XLOG(...) xlog::Print(__VA_ARGS__)
 #else
 // Reference 23.5
-namespace xlog { inline void Discard(const char*, ...) __attribute__((format(printf, 1, 2))); inline void Discard(const char*, ...) {} }
-#define XLOG(...) do { if (false) xlog::Discard(__VA_ARGS__); } while (0)
+#define XLOG(...) ((void)0)
 #endif
