@@ -42,6 +42,11 @@ EXL_CFLAGS   := $(C_FLAGS) -DEXL_LOAD_KIND=$(LOAD_KIND) -DEXL_LOAD_KIND_ENUM=$(L
 # `make DEBUG=1`: logging and diagnostics (source/debug, misc/mk/common.mk)
 ifeq ($(DEBUG),1)
 EXL_CFLAGS   += -DXC2FSR_DEBUG
+else
+# release: no debug information, so the GNU build id (the module id) hashes only code and data: the full and the public
+# source build the identical module from any folder
+EXL_CFLAGS   += -g0
+RELEASE_ASFLAGS := -g0
 endif
 # no build folder in the module (__FILE__ in asserts): paths relative to the project
 EXL_CFLAGS   += -ffile-prefix-map=$(PWD)/=

@@ -185,6 +185,7 @@ def process_cpp(path, s):
         s = re.sub(r'(?m)^#define XC2FSR_NVN_DEBUG_PROCS\(X\)\s*$', '\x00', s)
     if path.endswith('log.hpp'):
         s = re.sub(r'.*Discard.*\n|.*#define XLOG.*\n|.*Reference 23\.5\n', '', s)
+        s = re.sub(r'(?m)^#define \x00? ?\(\(void\)0\)[ \t]*\n?', '', s)   # Reference 69.12
     s = tidy(s)
     body = re.sub(r'#pragma once|#include.*|//.*|\s', '', s)
     if not body or path.endswith('shader_names.hpp'):
@@ -217,7 +218,10 @@ def copy_tree(dst):
 
 def build_files(dst):
     mk = open(os.path.join(dst, 'Makefile')).read()
-    mk = re.sub(r'# `make DEBUG=1`[^\n]*\nifeq \(\$\(DEBUG\),1\)\n.*?endif\n', '', mk, flags=re.S)
+    # Reference 69.13
+    mk = re.sub(r'# `make DEBUG=1`: its own elf[^\n]*\nifeq \(\$\(DEBUG\),1\)\n[^\n]*\n[^\n]*\nendif\n\n?', '', mk)
+    mk = re.sub(r'# `make DEBUG=1`: logging[^\n]*\nifeq \(\$\(DEBUG\),1\)\n[^\n]*XC2FSR_DEBUG\nelse\n((?:(?!endif\n)[^\n]*\n)*)endif\n', lambda m: m.group(1), mk)
+    assert 'DEBUG' not in mk and 'RELEASE_ASFLAGS := -g0' in mk, 'Makefile release block'
     open(os.path.join(dst, 'Makefile'), 'w').write(mk)
     cm = os.path.join(dst, 'misc/mk/common.mk')
     c = open(cm).read()

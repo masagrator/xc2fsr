@@ -58,8 +58,8 @@ CFLAGS	+= $(EXL_CFLAGS) -I"$(DEVKITPRO)/libnx/include" -I$(ROOT_SOURCE) $(addpre
 
 CXXFLAGS	:= $(CFLAGS) $(EXL_CXXFLAGS) -fno-rtti -fno-exceptions -fno-asynchronous-unwind-tables -fno-unwind-tables -std=gnu++26
 
-ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	:=  -specs=$(SPECS_PATH)/$(SPECS_NAME) -g $(ARCH) -Wl,-Map,$(notdir $*.map) -nostartfiles
+ASFLAGS	:=	-g $(ARCH) -ffile-prefix-map=$(PWD)/= $(RELEASE_ASFLAGS)
+LDFLAGS	:=  -specs=$(SPECS_PATH)/$(SPECS_NAME) -g $(ARCH) $(RELEASE_ASFLAGS) -Wl,-Map,$(notdir $*.map) -nostartfiles
 
 LIBS	:=
 

@@ -1391,6 +1391,133 @@ rate (RefreshHz said 60). A small thread on the same vsync event as the pacer (o
 booted, so the two never share it): 64 consecutive vsyncs through WaitVsync (its period filter, 7.61), then 2 s asleep
 ```
 
+#### 7.159
+`if (tried || booted || pacerReady) return;   // Reference 7.159`
+
+```text
+the pacer (own window, also without frame generation) already has the display's vsync event and measures the
+refresh: no monitor. A second GetDisplayVsyncEvent fails (0xa72, seen on XCDE with frame generation off).
+```
+
+#### 7.162
+`// Reference 7.162`
+
+```text
+Full-size UI over generated frames (user: the UI on generated frames was soft: frame generation runs at half the window
+size and AMD's frame interpolation put the UI in at that size). Own memory block (7.170): two full-size HUD-less copies
+(hudCap, newest and previous real frame, alternating by frame parity) and one full-size output per generated frame and
+pipeline set (genFull). Frame generation gets the HUD-less image on both sides (no UI in its output); the shader
+xc2fsr_ui_full (shaders/fg) scales each generated frame to the visible window size and puts the UI back from a real
+frame (7.173). uiFull = all of it set up (7.169); otherwise the old path (AMD's UI at half size).
+```
+
+#### 7.163
+`// Reference 7.163`
+
+```text
+The previous real frame's window texture index; prevValid = its full-size HUD-less copy and UI composite were made
+(cleared when a frame is not generated). Needed for 3x / 4x (7.174).
+```
+
+#### 7.164
+`// Reference 7.164`
+
+```text
+The generated frames of this job are the full-size composites (genFull[set]); the pacer copies them unscaled (7.165).
+```
+
+#### 7.165
+`// Reference 7.165`
+
+```text
+Full-size composite: the pacer copies it 1:1 into the visible rectangle (no scaling, already at the visible size).
+```
+
+#### 7.166
+`// Reference 7.166`
+
+```text
+With the full-size UI the HUD-less image is copied at the visible size into hudCap[parity of the frame being drawn] (the
+Present that follows uses frames & 1 after its frames++); capturedFull tells Present which path took the copy.
+```
+
+#### 7.167
+`// Reference 7.167`
+
+```text
+UiFullInit: the shader (key FNV-1a "fg/xc2fsr_ui_full.code.bin" / ".control.bin" in shaders.pak, sizes and CRC32 of the
+build) after frame generation's shaders in the code / control memory, its own shader code pool (4 KB), the texture pool
+in the 7.170 block (hudCap: window size and format; genFull: window size, format, image), descriptors in frame
+generation's pools (backend::RegisterTexture 9.60, also for genSets to sample them), a constant ring CMD_SLOTS x MAX_GEN
+x 256 bytes. Any failure leaves uiFull off.
+```
+
+#### 7.168
+`// Reference 7.168`
+
+```text
+Descriptors of the game's window textures (the real frames) registered on first use.
+```
+
+#### 7.169
+`// Reference 7.169`
+
+```text
+Set up the full-size UI once frame generation's resources exist (window size and format known).
+```
+
+#### 7.170
+`// Reference 7.170`
+
+```text
+Memory for the full-size UI at boot: (2 + sets x generated frames) textures of the display size with the rows padded to
+128 as NVN stores them (1920x1152 at 1080p, 1280x768 at 720p, + 128 KB alignment each; 1088 rows were too few: at 1080p
+only 2x fitted, 3x / 4x fell back to the half-size UI), outside the C heap when it fits, else from the game's heap.
+1080p: 36 MB at 2x, 70 MB at 4x (pipeline 2).
+```
+
+#### 7.171
+`// Reference 7.171`
+
+```text
+Full-size UI: the scaled HUD-less image for frame generation comes from hudCap; a frame without a HUD-less copy (no UI
+drawn after the 3D frame) copies the frame itself into hudCap and the HUD-less input (its UI = none).
+```
+
+#### 7.172
+`// Reference 7.172`
+
+```text
+Full-size UI: frame generation sees the HUD-less image as the back buffer and gets no separate HUD-less input, so its
+output has no UI (the full-size composite adds it).
+```
+
+#### 7.173
+`// Reference 7.173`
+
+```text
+The composite per generated frame: generated (display size, linear) + real frame (window texture at the visible offset)
++ its HUD-less copy -> genFull[set][k] at the visible size. In the game's queue right after frame interpolation, so it
+reads the game's two window textures before the next frame is drawn into them; genFull[set] is reused only after the
+pacer finished job p-2 (7.144), hudCap after the next frame's capture which comes later in the queue.
+```
+
+#### 7.174
+`// Reference 7.174`
+
+```text
+Which real frame's UI (user): the nearest in time, the newest on a tie. Generated frame k is at times[k] of the way from
+the previous real frame to the newest: 2x 0.5 -> newest; 3x 1/3 previous, 2/3 newest; 4x 1/4 previous, 1/2 and 3/4
+newest. Without a valid previous frame (start, reset, scene change, previous not composited): newest.
+```
+
+#### 7.175
+`// Reference 7.175`
+
+```text
+This frame becomes the previous one for the next composite.
+```
+
 ## 8. source/program/fg.hpp
 
 #### 8.1
@@ -1942,6 +2069,14 @@ and dispatch; jobs are recorded into the command buffer set with SetCommandBuffe
 AMD's backends execute them), so no job list is kept (a job is ~28 KB).
 ```
 
+#### 9.60
+`// Reference 9.60`
+
+```text
+RegisterTexture / BindPools / LinearSampler: descriptors for textures outside frame generation's resources (full-size UI)
+in this backend's pools, the pools on a command buffer, the linear clamp sampler.
+```
+
 #### 10.2
 `bool Init(void* textureMemory, size_t textureBytes, void* dataMemory, size_t dataBytes, void* codeMemory, v...`
 
@@ -2005,6 +2140,13 @@ an internal or registered resource's texture (nullptr: buffer)
 
 ```text
 a row piece of every resource -> gpu
+```
+
+#### 10.11
+`// Reference 10.11`
+
+```text
+Descriptors and pools for xc2fsr's own passes on frame generation's command buffer (full-size UI, 7.167).
 ```
 
 ## 11. source/program/fg_passes.hpp
@@ -2508,6 +2650,31 @@ ForcedInterval is that value and MaxFps (frame limiter, dynamic resolution) foll
 
 ```text
 the window's present interval after the real present (14.11), kept in shownInterval (13.57)
+```
+
+#### 13.59
+`// Reference 13.59`
+
+```text
+Pre-rendered movies (opening, movie parts of cutscenes, arts preview videos) play through fw::MovieManager (opened by
+gf::GfMovieManager::open from event::MovieManager::preload / play and gf::GfArtsMovie). Frame generation on a movie only
+repeats the video frame (no game motion vectors) while costing the FG GPU time (same as xc1fsr 13.72). Both open()
+overloads store the manager and mark a movie open, close() clears it (open() itself calls close() first, the mark is set
+after). MoviePlaying() = open and fw::MovieManager::isplaying() (null player -> false).
+```
+
+#### 13.60
+`MovieOpen::InstallAtOffset(game::Movie_Open); MovieOpenSized::InstallAtOffset(game::Movie_OpenSized);   // Reference 13.60`
+
+```text
+the movie hooks (20.108), only with frame generation (the only reader)
+```
+
+#### 13.61
+`const bool movie = cfg.frameGeneration && MoviePlaying();   // Reference 13.61`
+
+```text
+no frame generation while a movie plays (13.59); the debug log says when a movie starts / stops
 ```
 ## 14. source/program/fps.hpp
 
@@ -6473,6 +6640,15 @@ Live: story event 10504 = category 3; talk cutscenes 41124 / 40090 (text bubbles
 what the module may do with this main (game.cpp DetectMode, decided once in exl_main before any hook)
 ```
 
+#### 20.108
+`// Reference 20.108`
+
+```text
+fw::MovieManager (1.0.0 -> 3.0.1, map_old.py, whole windows equal): open(IAllocator*, unsigned) 0x18F040 -> 0x191E54,
+open(IAllocator*, int, int, unsigned) 0x18F25C -> 0x192070, close() 0x18F150 -> 0x191F64, isplaying() 0x18F63C ->
+0x192434 (player +0x30, null -> false; else its vtable +0x68).
+```
+
 ## 21. source/program/gputrace.hpp
 
 #### 20.106
@@ -6575,11 +6751,12 @@ a block of lines with one SD write (each Print opens, writes, flushes and closes
 ```
 
 #### 23.5
-`namespace xlog { inline void Discard(const char*, ...) __attribute__((format(printf, 1, 2))); inline void D...`
+`#define XLOG(...) ((void)0)`
 
 ```text
-release: no log. The call sits in dead code, so the arguments are never evaluated and the strings aren't in the
-binary, but variables only the log reads still count as used (no -Werror unused warnings).
+release: no log, the call and its arguments disappear. Same as the public source (where make_public removes the XLOG
+lines), so both compile identical code: a dead call that still mentions the variables changed register allocation in
+three functions.
 ```
 
 ## 24. source/program/loggers.hpp
@@ -7341,6 +7518,14 @@ start). The "Frame generation (restart)" item above only changes what Save write
 statistics overlay: the present interval in use differs from vsync_interval (another tool, e.g. FPSLocker, set it); the
 frame limiter and dynamic resolution follow the forced one
 ```
+#### 26.100
+`nn::hid::NpadJoyDualState joyDual{};   // Reference 26.100`
+
+```text
+player 1 with two detached Joy-Cons (dual) reports through the JoyDual state only: without it the menu combo did not
+open with Joy-Cons (user, 2026-10-17, XCDE). The game's own reads stay hooked (26.59).
+```
+
 ## 27. source/program/menu.hpp
 
 #### 27.1
@@ -9827,6 +10012,21 @@ fsr::Config's debug settings (and their macros): no release code reads them
 
 ```text
 the NVN function list without its debug part: one XC2FSR_NVN_PROCS
+```
+
+#### 69.12
+`s = re.sub(r'(?m)^#define \x00? ?\(\(void\)0\)[ \t]*\n?', '', s)`
+
+```text
+log.hpp: the release XLOG define is gone with the XLOG lines; drop what is left of it
+```
+
+#### 69.13
+`mk = re.sub(r'# `make DEBUG=1`: its own elf[^\n]*\nifeq \(\$\(DEBUG\),1\)\n[^\n]*\n[^\n]*\nendif\n\n?', '', mk)`
+
+```text
+Makefile: drop the debug name / folder block, and keep only the release branch (-g0) of the debug flags block, so the
+public source builds the identical module (same GNU build id) as the full source
 ```
 
 ## 70. source/program/release.hpp

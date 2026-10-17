@@ -25,7 +25,7 @@ off at once (not saved; off again at every start).
 | Setting | Default | What it does |
 |---|---|---|
 | `output_1080p` **(restart)** | `1` | `1` = 1920x1080 output when docked (FSR upscales the 3D image to it). `0` = the game's 1280x720. In handheld the game keeps rendering for the 1280x720 screen. |
-| `frame_generation` **(restart)** | `0` | `1` = FSR 3.1 frame generation is available (about 50 MB, 70 MB with `output_1080p`, taken at start). It then runs as `fg_mode` says. Needs `mode = 3`. |
+| `frame_generation` **(restart)** | `0` | `1` = FSR 3.1 frame generation is available (about 65 MB, 110 MB with `output_1080p`, more with `fg_multiplier` 3 / 4: about 160 MB at 4x with `output_1080p`; taken at start). It then runs as `fg_mode` says. Needs `mode = 3`. |
 
 ## FSR
 
