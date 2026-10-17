@@ -7,7 +7,7 @@ The GLSL sources of every shader in `shaders.pak`, and the scripts that build th
 | `fidelityfx/gpu` | AMD FidelityFX SDK 1.1.4 shader headers (FSR 3.1 upscaler, optical flow, frame interpolation, SPD), ported to NVN and changed for xc2fsr. Every change is marked `xc2fsr:` or sits behind an `XC2FSR_*` define. `xc2fsr/` holds xc2fsr's own headers (group strips, Xenoblade TMAA outputs). |
 | `fidelityfx/shaders/fsr3upscaler` | Entry files (`*_pass.glsl`) of the FSR 3.1 upscaler passes. |
 | `fidelityfx/vk` | AMD's unmodified Vulkan entry files of the optical flow and frame interpolation passes (`build_fg.sh` adapts them while building). |
-| `xc2fsr` | xc2fsr's own compute shaders: the TMAA bloom passes (`tmaa_bloom*.comp`) and two debug shaders (`fsrprobe`, `mvdebug`). |
+| `xc2fsr` | xc2fsr's own compute shaders: the TMAA bloom passes (`tmaa_bloom*.comp`), two debug shaders (`fsrprobe`, `mvdebug`) and the full-size UI over generated frames (`xc2fsr_ui_full.comp`, in `shaders/fg`). |
 | `build` | Build scripts. `build_all.sh` builds everything. |
 
 ## Building
