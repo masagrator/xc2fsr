@@ -66,6 +66,9 @@ a accumulate_nl_bil $NL $H $X; APPLY_SHARPENING=1 a accumulate_nl_bil_sharp $NL 
 
 # frame generation (optical flow + frame interpolation): strip-ordered groups, t = 0.5 variants
 STRIPS=1 T2_VARIANTS=1 "$B/build_fg.sh" "$O/fg_spv" > "$O/t/fg.log" 2>&1
+# xc2fsr's full-size UI over generated frames (frame generation, shaders/fg)
+glslangValidator -V --target-env vulkan1.1 -S comp "$ROOT/xc2fsr/xc2fsr_ui_full.comp" -o "$O/t/xc2fsr_ui_full.spv" > "$O/t/xc2fsr_ui_full.log"
+spirv-opt -O "$O/t/xc2fsr_ui_full.spv" -o "$O/fg_spv/xc2fsr_ui_full.spv"
 echo "spv frame generation"
 
 # SPIR-V -> NVN (two glslc runs each: active images first, then the final binary)
