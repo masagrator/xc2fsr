@@ -1,40 +1,72 @@
-## Shaders
-The plugin doesn't contain its GPU shaders: it loads them at startup from one archive,
-`sd:/atmosphere/contents/0100E95004038000/xc2fsr/shaders.pak` (compiled NVN shaders), made by
-`tools/pack_shaders.py <shaders dir> shaders.pak`. The archive has no names: an index sorted by the FNV-1a 32 hash of each
-file's name (with offset, size and CRC32), read once and searched by binary search. The source has no shader names
-either: `source/program/shaders_manifest.hpp` and `fg_shaders_manifest.hpp` list every shader the build expects by
-those hashes, with its size and CRC32. If a shader is missing or doesn't match, the plugin leaves FSR off and the game
-keeps its own TMAA (frame generation's: frame generation stays off); the settings menu says so. Use the archive from the
-release that matches the build.
+# xc2fsr
 
-## Release and debug builds
-`make` builds the release module (`deploy/subsdk9`): no log, no diagnostics, no Debug menu page. Everything debug lives
-in `source/debug/` and is only compiled with `make DEBUG=1` (`deploy_debug/subsdk9`, objects in `build_debug/`), which
-defines `XC2FSR_DEBUG` (`source/program/debug.hpp`):
-- `source/debug/*.cpp`: the debug modules (log.txt writer, draw census, GPU trace, shader dump, frame probe).
-- `source/debug/*.inc`: debug parts of a program file that need its internal state, included by it under
-  `#ifdef XC2FSR_DEBUG` (e.g. `fsr_debug_hooks.inc` in `fsr.cpp`, `menu_debug.inc` in `menu.cpp`).
-- `XLOG(...)` stays in the program files; in the release build it compiles to nothing (arguments not evaluated, strings
-  not in the binary). `XDBG(...)` marks single debug statements in place.
-- Debug settings in `fsr::Config` are `static constexpr` defaults in the release build, so code testing them folds away.
-- The release build also leaves out exlaunch's own logging and assert texts (asserts and the exception handler still
-  abort, silently: `exl::diag::AbortSilent`), the debug shaders (`mvdebug`, `fsrprobe`, AMD's frame interpolation debug
-  view) and build paths (`-ffile-prefix-map`). It links no libstdc++ and no newlib printf / assert; `mkpkg.sh` fails if
-  that or log text comes back.
-- `config_debug.ini`: the debug build's extra config.ini keys (`log`, probes, `fg_debug`, ...); the release config.ini
-  has none. `dev/CONFIG_DEBUG.md` explains them.
+Presenting to you exlaunch plugin injecting FSR 3.1 to Xenoblade Chronicles 2 3.0.1 (both Global and Japanese releases are supported), tested on 4GB Nintendo Switch. If it doesn't work on emulator, i don't care.
 
-## Settings
-`config.ini` holds the default settings; `CONFIG.md` explains every one of them.
+Features:
 
-## Boot settings
-`output_1080p` and `frame_generation` in config.ini are read once at the game's start (nnMain, before the game creates
-anything): 1080p patches the game's display sizes, and the memory FSR (60 MB) and frame generation (~56 MB) need is taken
-from the game's heap then, only for what is enabled.
-The compiled shaders contain code derived from the AMD FidelityFX SDK (MIT license): see THIRD_PARTY_NOTICES.txt.
+- Heavily optimized FSR 3.1 shaders that specifically target Nintendo Switch, avoiding whenever possible: scratch memory, abundance of registers, supporting resolutions higher than necessary, avoiding per pixel treatment unless necessary, they are adjusted to Xenoblade Chronicles 2 engine so slapping it on to other games as is won't work, it works by replacing TMAA
+- 1080p output in docked mode with FSR 3.1 upscaling 3D rendering from max 728p and true 1080p for UI
+- Support up to 120 FPS with dynamic speed
+- Frame generation up to 4x, targeting mainly custcenes
+- Cutscene filtering so only cutscenes that break above 30 FPS are locked to 30 FPS, you can increase their frame rate only with frame generation
+- Dynamic resolution function was replaced to better reflect changes into engine, it adjusts itself to refresh rate and nvn interval
+- Patched CPU synchronization function for better CPU usage
+- Uses triple buffer emulator, for 4x frame generation that is increased to quadruple buffer
+- Debug menu (access it with combo: ZL + D-pad down) where you can set various settings:
+  - AA modes: None, TMAA, TMAA + Sharpening, FSR 3.1
+  - FSR settings:
+    - Frame generation on/off (requires restart to reserve/free memory), when on:
+      - Disable temporarily
+      - Mode: cutscenes only or all frames (UI is not frame generated so it's not advised to use it for gameplay unless you don't mind choppy UI movements)
+      - Multiplier: 2x, 3x  (targeting 90Hz play), 4x (targeting 120 Hz play)
+    - Sharpening (RCAS): off, fixed, adaptive (it uses -0.25 for static pixels and 0.0 for non static pixels)
+    - Fixed sharpness (if fixed is set for Sharpening) from -0.25 to 0.50 (anything below 0 is not officially supported by FSR, it introduces color stripes to some objects)
+    - Bloom: off, fast (custom reimplementation), original (runs whole tmaa pass to get it so it's more expensive), xc2 fast (only difference is that xc2 uses depth buffer instead of pixels)
+    - Shading change (responsible for fade detection): off, on, fast
+    - Thin-feature locks (responsible for detection of thin objects): on/off
+    - History: bilinear (fast): on/off
+    - Stabilize luma: on/off
+    - Game sharpness (uses XCDE sharpening shader): 0.00-2.00
+  - Game settings:
+    - Dynamic resolution
+      - Gameplay: on/off
+        - Docked and handheld min/max
+        - Safety margin (0% means sticking to target framerate which is overshooting pretty often causing framedrops)
+      - Cutscenes on/off
+        - Docked and handheld min/max
+        - Safety margin (0% means sticking to target framerate which is overshooting pretty often causing framedrops)
+    - Motion blur: on/off
+    - Aniso filtering (requires restart): game (leaves adjusting to game which adjusts it dynamically), 2x, 4x, 8x, 16x
+  - Mod settings:
+    - 1080p output (requires restart, enabled by default, handheld mode is cropped to 720p so it's not downscaled)
+    - VSync interval (sets FPS lock to divisions of current refresh rate): 1-4
+    - Statistics overlay (shows FSR and frame generation time it took to render frames between 2 original ones, framerate, current rendering resolution, if cutscene was detected)
+    - Save to config.ini
+  - Reset to default settings
 
-## Game code check
-At start (`game::DetectMode`) the plugin compares the code at every game offset it hooks, patches or calls with the clean
-XC2 3.0.1 code (`source/program/build_check.hpp`, made by `tools/gen_build_check.py <main.img>`). All equal: everything
-runs. FPSLocker's XC2 patch found and the title label's code equal: only the title label, red. Otherwise: nothing.
+To get similar performance in docked mode 30 FPS 1080p with FSR 3.1 and default dynamic resolution use at least 1020 CPU/1075 GPU/2131 RAM
+
+Injected plugin shows in right bottom edge "xc2fsr" + version on top of black bar.
+
+Tested only until the beginning of Chapter 2.
+
+Known >30 FPS issues that were fixed:
+
+- Gameplay speed
+- UI speed
+- Weather system
+- Particle animation system
+- QTE system
+- Camera rotation speed
+- UI animations timers like in quest titles
+- Dynamic resolution logic
+- Cutscene cuts are now properly timed (Before you could see models disappearing in last frame before new cut which was caused by overclocking that was leading to race condition being triggered).
+- Growing elemental icon (caused by dynamic speed).
+
+This plugin with 1080p mode enabled at 4x Frame Generation can take over 100 MB of game so additional things that take memory from game like forced video recording may crash game when running next to this plugin.
+
+Don't abuse frame generation if your GPU can't handle it, it relies on proper framepacing so when GPU won't handle something on time, all generated frames may be dropped from showing on display. Frame generation relies on predictable motion vectors so too fast moving objects may not get interpolated.
+
+# Build steps
+
+It's really a mess and i don't want to spend time on making this easy to read. Only thing you need to know is that you won't be able to compile shaders without attaching ELF of glslc to included shader compiler.
