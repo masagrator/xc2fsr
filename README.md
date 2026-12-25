@@ -69,4 +69,4 @@ Don't abuse frame generation if your GPU can't handle it, it relies on proper fr
 
 # Build steps
 
-It's really a mess and i don't want to spend time on making this easy to read. Only thing you need to know is that you won't be able to compile shaders without attaching ELF of glslc to included shader compiler.
+It's really a mess and i don't want to spend time on making this easy to read. Only thing you need to know is that you won't be able to compile shaders without attaching ELF of glslc producing NVN 1.14 or older shaders to included shader compiler.
