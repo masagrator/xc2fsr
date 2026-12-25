@@ -13,7 +13,7 @@ namespace xlog {
         bool logging = false;   // Reference 53.2
         bool off = false;       // Reference 53.3
         long offset = 0;
-        constexpr const char* PATH = XC2FSR_SD_DIR "/log.txt";
+        const char* LogPath() { static char p[96]; if (!p[0]) SdPath(p, sizeof(p), "/log.txt"); return p; }
 
         // Reference 53.4
         char early[4096];
@@ -21,7 +21,7 @@ namespace xlog {
 
         void Write(const char* text, size_t length) {
             nn::fs::FileHandle handle;
-            if (R_FAILED(nn::fs::OpenFile(&handle, PATH, nn::fs::OpenMode_Write | nn::fs::OpenMode_Append))) return;
+            if (R_FAILED(nn::fs::OpenFile(&handle, LogPath(), nn::fs::OpenMode_Write | nn::fs::OpenMode_Append))) return;
             if (R_SUCCEEDED(nn::fs::WriteFile(handle, offset, text, length, nn::fs::WriteOption::CreateOption(nn::fs::WriteOptionFlag_Flush))))
                 offset += (long)length;
             nn::fs::CloseFile(handle);
@@ -31,8 +31,8 @@ namespace xlog {
     void Start(bool enabled) {
         if (logging || off) return;
         if (!enabled || !SdReady()) { off = true; earlyUsed = 0; return; }
-        nn::fs::DeleteFile(PATH);
-        if (R_FAILED(nn::fs::CreateFile(PATH, 0))) { off = true; earlyUsed = 0; return; }
+        nn::fs::DeleteFile(LogPath());
+        if (R_FAILED(nn::fs::CreateFile(LogPath(), 0))) { off = true; earlyUsed = 0; return; }
         logging = true;
         if (earlyUsed) Write(early, earlyUsed);
         earlyUsed = 0;

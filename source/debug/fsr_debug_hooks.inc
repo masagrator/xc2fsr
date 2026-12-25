@@ -450,8 +450,8 @@
         using namespace probe;
         if (state != 3 || !nvnhook::FramesDoneSince(mark)) return;
         state = 0;
-        char path[96]; nnlibc::Snprintf(path, sizeof(path), XC2FSR_SD_DIR "/dump/rows_%u.bin", eventFrame);
-        nn::fs::CreateDirectory(XC2FSR_SD_DIR "/dump");
+        char path[96]; nnlibc::Snprintf(path, sizeof(path), "%s/dump/rows_%u.bin", xlog::SdDir(), eventFrame);
+        nn::fs::CreateDirectory(xlog::SdFile("/dump"));
         const size_t data = used.load() < P_BYTES ? used.load() : P_BYTES;
         const size_t head = 16 + sizeof(Meta) * (size_t)count, bytes = head + data;
         nn::fs::DeleteFile(path);

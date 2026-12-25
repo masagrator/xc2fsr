@@ -43,7 +43,7 @@ namespace shaderdump {
 
         void Write(const char* name, const void* data, size_t bytes) {
             char path[160];
-            nnlibc::Snprintf(path, sizeof(path), XC2FSR_SD_DIR "/dump/%s", name);
+            nnlibc::Snprintf(path, sizeof(path), "%s/dump/%s", xlog::SdDir(), name);
             nn::fs::DeleteFile(path);
             nn::fs::FileHandle h;
             if (R_FAILED(nn::fs::CreateFile(path, (s64)bytes)) || R_FAILED(nn::fs::OpenFile(&h, path, nn::fs::OpenMode_Write))) {
@@ -56,7 +56,7 @@ namespace shaderdump {
 
         void DumpNamed(const Program& p, const char* prefix);
         void Dump(const Program& p, int index) {
-            nn::fs::CreateDirectory(XC2FSR_SD_DIR "/dump");
+            nn::fs::CreateDirectory(xlog::SdFile("/dump"));
             for (int s = 0; s < p.count && s < MAX_STAGES; s++) {
                 char name[64];
                 const uint32_t* control = static_cast<const uint32_t*>(p.data[s].control);
@@ -82,7 +82,7 @@ namespace shaderdump {
 
     namespace {
         void DumpNamed(const Program& p, const char* prefix) {
-            nn::fs::CreateDirectory(XC2FSR_SD_DIR "/dump");
+            nn::fs::CreateDirectory(xlog::SdFile("/dump"));
             for (int s = 0; s < p.count && s < MAX_STAGES; s++) {
                 char name[64];
                 const uint32_t* control = static_cast<const uint32_t*>(p.data[s].control);

@@ -25,13 +25,13 @@ namespace fps {
 
         bool hooked = false;            // Reference 13.4
         volatile bool cutscene = false, locked = true, fgWanted = false, unlocked = false, eventActive = false;
-        int setInterval = 0, shownInterval = 0;   // Reference 13.64
+        int setInterval = 0, shownInterval = 0;   // Reference 13.57
         int ForcedInterval() { return unlocked && setInterval > 0 && shownInterval > 0 && shownInterval != setInterval ? shownInterval : 0; }
         uint64_t lastTick = 0;
         float gameSpeed = STEP_30;      // Reference 13.5
 
         template<typename T> T* MainVar(uintptr_t offset) { return reinterpret_cast<T*>(game::Main() + offset); }
-#ifdef XC1FSR_DEBUG
+#ifdef XC2FSR_DEBUG
 #include "debug/fps_debug.inc"
 #endif
 
@@ -50,9 +50,8 @@ namespace fps {
         // Reference 13.7
         HOOK_DEFINE_INLINE(RenderSyncLimit) {
             static void Callback(exl::hook::InlineFloatCtx* ctx) {
-                float& limit = ctx->S[game::RenderSyncLimit_Reg];
-                if (unlocked) limit = LimiterSeconds();   // Reference 13.46
-                const float left = limit - ctx->S[8];
+                if (unlocked) ctx->S[0] = LimiterSeconds();   // Reference 13.46
+                const float left = ctx->S[0] - ctx->S[8];
                 if (left < 0.0f) return;   // Reference 13.8
                 if (left > 0.0015f) svcSleepThread((int64_t)((left < 0.05f ? left - 0.001f : 0.049f) * 1e9f));
                 else svcSleepThread(10'000);
@@ -66,13 +65,7 @@ namespace fps {
             }
         };
 
-        // Reference 13.91
-        HOOK_DEFINE_INLINE(WorkCpuSyncYielded) {
-            static void Callback(exl::hook::InlineCtx*) { svcSleepThread(50'000); }
-        };
-
         bool EventPlaying() {
-            if (!game::Ported(game::EventManagerInstance)) return false;
             const uint8_t* manager = *MainVar<uint8_t*>(game::EventManagerInstance);
             return manager && (*reinterpret_cast<const uint32_t*>(manager + game::EventManager_Flags) & 1u) != 0;
         }
@@ -83,121 +76,6 @@ namespace fps {
                 if (unlocked) ctx->S[0] *= gameSpeed * 30.0f;
             }
         };
-        HOOK_DEFINE_INLINE(RenderSpeedBits) {   // Reference 13.57
-            static void Callback(exl::hook::InlineFloatCtx* ctx) {
-                if (!unlocked) return;
-                const float k = gameSpeed * 30.0f;
-                ctx->S[0] *= k;
-                ctx->W[8] = std::bit_cast<uint32_t>(std::bit_cast<float>((uint32_t)ctx->W[8]) * k);
-            }
-        };
-
-        // Reference 13.58
-        bool native = false;
-        volatile bool csEvent = false, scriptEvent = false;
-        volatile float rtmFrame = 0;   // Reference 13.66
-        HOOK_DEFINE_TRAMPOLINE(CsEnter) { static void Callback(void* seq) { rtmFrame = 0; Orig(seq); csEvent = true; } };
-        HOOK_DEFINE_TRAMPOLINE(CsLeave) { static void Callback(void* seq) { Orig(seq); csEvent = false; rtmFrame = 0; } };
-        // Reference 13.69
-        volatile bool inTitle = false, inTheater = false;
-        HOOK_DEFINE_TRAMPOLINE(TitleEnter) { static void Callback(void* seq) { inTitle = true; inTheater = false; Orig(seq); } };
-        HOOK_DEFINE_TRAMPOLINE(TitleLeave) { static void Callback(void* seq) { Orig(seq); inTitle = false; inTheater = false; } };
-        HOOK_DEFINE_TRAMPOLINE(TitleState) { static bool Callback(void* seq, const void* info) { inTheater = false; return Orig(seq, info); } };
-        HOOK_DEFINE_TRAMPOLINE(TitleState2) { static bool Callback(void* seq, const void* info) { inTheater = false; return Orig(seq, info); } };
-        HOOK_DEFINE_TRAMPOLINE(TitleTheater) { static bool Callback(void* seq, const void* info) { inTheater = true; return Orig(seq, info); } };
-        HOOK_DEFINE_TRAMPOLINE(RtmPlayFrameSec) {
-            static void Callback(uint8_t* seq, float sec, bool flag) {
-                Orig(seq, sec, flag);
-                rtmFrame = *reinterpret_cast<const float*>(seq + game::RtmSeq_PlaySec) * 30.0f;
-            }
-        };
-        // Reference 13.72
-        void* movieManager = nullptr;
-        bool movieOpen = false;
-        HOOK_DEFINE_TRAMPOLINE(MovieOpen) {
-            static bool Callback(void* mgr, void* alloc, const char* name) {
-                const bool ok = Orig(mgr, alloc, name);
-                movieManager = mgr; movieOpen = ok;
-                XDBG(XLOG("movie open %s: %s\n", name ? name : "?", ok ? "ok" : "failed");)
-                return ok;
-            }
-        };
-        HOOK_DEFINE_TRAMPOLINE(MovieClose) { static void Callback(void* mgr) { Orig(mgr); movieOpen = false; XDBG(XLOG("movie closed\n");) } };
-        bool MoviePlaying() {
-            if (!movieOpen || !movieManager || !*reinterpret_cast<void* const*>(static_cast<uint8_t*>(movieManager) + 24)) return false;
-            using IsPlaying = bool (*)(void*);
-            return reinterpret_cast<IsPlaying>(game::Main() + game::Movie_IsPlaying)(movieManager);
-        }
-        // Reference 13.75
-        HOOK_DEFINE_TRAMPOLINE(UiInputUpdate) {
-            static void Callback(void* mgr, const float* info, const void* input, uint32_t pad) {
-                if (!native || !unlocked) { Orig(mgr, info, input, pad); return; }
-                float scaled[5];
-                memcpy(scaled, info, sizeof(scaled));
-                scaled[1] = info[1] * gameSpeed * 30.0f;
-                Orig(mgr, scaled, input, pad);
-            }
-        };
-        // Reference 13.78
-        struct StuckFrames { const uint8_t* cc; float acc; };
-        StuckFrames stuckFrames[64] = {};
-        HOOK_DEFINE_INLINE(CcStuckCount) {
-            static void Callback(exl::hook::InlineCtx* ctx) {
-                if (!native || !unlocked) return;
-                const uint8_t* cc = reinterpret_cast<const uint8_t*>(ctx->X[19]);
-                const float dt = *reinterpret_cast<const float*>(cc + game::Cc_Dt);
-                if (!(dt > 0.0f) || dt >= STEP_30) return;
-                StuckFrames* slot = nullptr;
-                for (StuckFrames& f : stuckFrames) if (f.cc == cc) { slot = &f; break; }
-                if (!slot) { slot = &stuckFrames[0]; for (StuckFrames& f : stuckFrames) if (!f.cc) { slot = &f; break; } *slot = StuckFrames{cc, 0.0f}; }
-                const int count = (int)ctx->W[8];
-                if (count == 0) slot->acc = 0.0f;   // Reference 13.79
-                slot->acc += dt / STEP_30;
-                const int steps = (int)slot->acc;
-                slot->acc -= (float)steps;
-                ctx->W[8] = (uint32_t)(count + steps - 1);
-                XDBG(StuckDebug(count, steps);)
-            }
-        };
-        // Reference 13.80
-        HOOK_DEFINE_INLINE(SunTimeEase) {
-            static void Callback(exl::hook::InlineFloatCtx* ctx) {
-                XDBG(SunEaseLog(ctx->S[0], ctx->S[1], gameSpeed);)
-                if (!native || !unlocked || gameSpeed >= STEP_30) return;
-                const float x = -0.1053605f * (gameSpeed / STEP_30);
-                const float e = 1.0f + x * (1.0f + x * (0.5f + x * (1.0f / 6.0f + x * (1.0f / 24.0f + x * (1.0f / 120.0f)))));
-                ctx->S[2] = 1.0f - e;
-            }
-        };
-        // Reference 13.85
-        volatile uint32_t presentsSinceCut = 1000;
-        HOOK_DEFINE_INLINE(EnvZoneBlendStart) {
-            static void Callback(exl::hook::InlineFloatCtx* ctx) {
-                const bool cut = presentsSinceCut <= 15;
-                XDBG(if (fsr::Settings().log) XLOG("environment zone change: %u presents after a cut%s\n", (unsigned)presentsSinceCut, cut ? ", applied at once" : "");)
-                if (cut) ctx->D[0] = std::bit_cast<double>(0x3F80000000000000ull);   // Reference 13.86
-            }
-        };
-        // Reference 13.89
-        HOOK_DEFINE_INLINE(EnvWeatherBlendStart) {
-            static void Callback(exl::hook::InlineCtx* ctx) {
-                const bool cut = presentsSinceCut <= 15;
-                XDBG(if (fsr::Settings().log) XLOG("environment weather blend: %.1f frames, %u presents after a cut%s\n", (double)std::bit_cast<float>((uint32_t)ctx->W[8]), (unsigned)presentsSinceCut, cut ? ", applied at once" : "");)
-                if (cut) ctx->W[8] = 0;
-            }
-        };
-        // Reference 13.82
-        HOOK_DEFINE_INLINE(EnvLightBlendRate) {
-            static void Callback(exl::hook::InlineFloatCtx* ctx) {
-                XDBG(EnvBlendLog(ctx->S[0], gameSpeed);)
-                if (!native || !unlocked) return;
-                const float speed = *reinterpret_cast<const float*>(ctx->X[20] + game::DrMan_FrameSpeed);
-                if (!(speed > 0.0f) || speed >= 1.0f || !(ctx->S[0] > 0.0f) || ctx->S[0] >= 1.0f) return;
-                ctx->S[0] = std::min(1.0f, ctx->S[0] * speed);
-            }
-        };
-        HOOK_DEFINE_TRAMPOLINE(ScriptEnter) { static void Callback(void* seq) { Orig(seq); scriptEvent = true; } };
-        HOOK_DEFINE_TRAMPOLINE(ScriptLeave) { static void Callback(void* seq) { Orig(seq); scriptEvent = false; } };
 
         // Reference 13.10
         HOOK_DEFINE_INLINE(FrameStep) {
@@ -327,6 +205,29 @@ namespace fps {
                 Orig(on, id);
             }
         };
+        // Reference 13.59
+        void* movieManager = nullptr;
+        volatile bool movieOpen = false;
+        HOOK_DEFINE_TRAMPOLINE(MovieOpen) {
+            static void Callback(void* mgr, void* alloc, uint32_t flags) {
+                Orig(mgr, alloc, flags);
+                movieManager = mgr; movieOpen = true;
+                XDBG(if (fsr::Settings().log) XLOG("movie open\n");)
+            }
+        };
+        HOOK_DEFINE_TRAMPOLINE(MovieOpenSized) {
+            static void Callback(void* mgr, void* alloc, int w, int h, uint32_t flags) {
+                Orig(mgr, alloc, w, h, flags);
+                movieManager = mgr; movieOpen = true;
+                XDBG(if (fsr::Settings().log) XLOG("movie open %dx%d\n", w, h);)
+            }
+        };
+        HOOK_DEFINE_TRAMPOLINE(MovieClose) { static void Callback(void* mgr) { Orig(mgr); if (mgr == movieManager) movieOpen = false; } };
+        bool MoviePlaying() {
+            if (!movieOpen || !movieManager) return false;
+            using IsPlaying = bool (*)(void*);
+            return reinterpret_cast<IsPlaying>(game::Main() + game::Movie_IsPlaying)(movieManager);
+        }
         bool serialActive = false;
         uint8_t savedThreadRender = 1;
         HOOK_DEFINE_INLINE(ThreadRenderRead) {
@@ -351,52 +252,46 @@ namespace fps {
             }
         };
 
+        // Looping UI motions (e.g. the arts palette's element range icon, mnu004_range_anim_elem): ui::UICtrlMethodMotion adds the
+        // motion's change between the previous and the new time to the object, and resets the object to the motion's default only
+        // when a loop starts at time exactly 0. UICtrl::update wraps time as t + step - length: at the fixed 1/30 step that is 0,
+        // at other steps a remainder -> the reset never runs and the motion cut off at the end / skipped at the start accumulates
+        // every loop (the icon grows). A step that crosses the loop end is split: up to the end, then from exactly 0.
+        HOOK_DEFINE_TRAMPOLINE(UiCtrlUpdate) {
+            static void Callback(uint8_t* ctrl, float dt) {
+                auto f = [ctrl](size_t o) -> float& { return *reinterpret_cast<float*>(ctrl + o); };
+                for (int guard = 0; guard < 8; guard++) {
+                    const float t = f(game::UiCtrl_Time), len = f(game::UiCtrl_Length), speed = f(game::UiCtrl_Speed);
+                    if (dt <= 0.0f || !*reinterpret_cast<void**>(ctrl + game::UiCtrl_Object) || !ctrl[game::UiCtrl_Loop] ||
+                        len <= 0.0f || speed <= 0.0f || t + speed * dt < len) break;
+                    const float first = (len - t) / speed;   // game seconds to the loop end
+                    Orig(ctrl, first);
+                    if (!*reinterpret_cast<void**>(ctrl + game::UiCtrl_Object)) return;   // stopped
+                    if (f(game::UiCtrl_Time) >= 1e-6f && f(game::UiCtrl_Time) < len) (*reinterpret_cast<int*>(ctrl + game::UiCtrl_LoopCount))++;   // rounding: no wrap
+                    f(game::UiCtrl_Time) = 0.0f;   // the next loop starts at exactly 0 (the motion's reset)
+                    dt -= first;
+                    if (dt <= 1e-7f) return;
+                }
+                Orig(ctrl, dt);
+            }
+        };
+
         void Code(uintptr_t offset, uint32_t inst) { exl::patch::CodePatcher p(offset); p.Write<uint32_t>(inst); }
     }
 
     void Boot() {
         const fsr::Config& cfg = fsr::Settings();
-        if (game::Ported(game::RenderSyncLimit)) RenderSyncLimit::InstallAtOffset(game::RenderSyncLimit);   // Reference 13.31
-        for (uintptr_t at : game::WorkCpuSyncYielded) WorkCpuSyncYielded::InstallAtOffset(at);   // Reference 13.91
-        if (game::Ported(game::CsEvent_OnEnter)) {   // Reference 13.59
-            CsEnter::InstallAtOffset(game::CsEvent_OnEnter); CsLeave::InstallAtOffset(game::CsEvent_OnLeave);
-            RtmPlayFrameSec::InstallAtOffset(game::RtmSeq_PlayFrameSec);
-            TitleEnter::InstallAtOffset(game::SeqTitle_OnEnter); TitleLeave::InstallAtOffset(game::SeqTitle_OnLeave);
-            TitleState::InstallAtOffset(game::SeqTitle_PlayEvent); TitleState2::InstallAtOffset(game::SeqTitle_OpenTitle);
-            TitleTheater::InstallAtOffset(game::SeqTitle_SetupEventTheater2);
-            ScriptEnter::InstallAtOffset(game::ScriptEvent_OnEnter); ScriptLeave::InstallAtOffset(game::ScriptEvent_OnLeave);
-            MovieOpen::InstallAtOffset(game::Movie_Open); MovieClose::InstallAtOffset(game::Movie_Close);   // Reference 13.73
-            UiInputUpdate::InstallAtOffset(game::UiInput_UpdateEvents);   // Reference 13.76
-        }
-        if (!game::Ported(game::FrameStep)) {   // Reference 13.56
-            if (!game::NativeVariableStep || !game::Ported(game::PresentInterval)) {
-                XLOG("frame rate: the game's own (frame rate unlock not ported to this game yet)\n");
-                return;
-            }
-            native = true;   // Reference 13.60
-            hooked = true;
-            if (game::Ported(game::DrBudgetUse)) DrBudget::InstallAtOffset(game::DrBudgetUse);
-            if (game::Ported(game::DrMan_SpeedStoreA)) RenderSpeedBits::InstallAtOffset(game::DrMan_SpeedStoreA);
-            if (game::Ported(game::DrMan_SpeedStoreB)) RenderSpeed::InstallAtOffset(game::DrMan_SpeedStoreB);
-            XDBG(if (game::Ported(game::DrMeasured)) DrMeasure::InstallAtOffset(game::DrMeasured);)
-            CcStuckCount::InstallAtOffset(game::Cc_StuckCountAdd);   // Reference 13.77
-            SunTimeEase::InstallAtOffset(game::DrMan_SunTimeEaseMul);   // Reference 13.81
-            EnvLightBlendRate::InstallAtOffset(game::DrEnvTime_BlendRateStore);   // Reference 13.83
-            if (game::Ported(game::CsEvent_OnEnter)) EnvZoneBlendStart::InstallAtOffset(game::EnvColi_ZoneBlendStore);   // Reference 13.88
-            if (game::Ported(game::CsEvent_OnEnter)) for (uintptr_t at : game::EnvColi_WeatherBlendStores) EnvWeatherBlendStart::InstallAtOffset(at);   // Reference 13.90
-            XDBG(SunDirCalc::InstallAtOffset(0x63EE90); ShadowCacheBuff::InstallAtOffset(0x6B3100); ShadowCacheMdl::InstallAtOffset(0x634870); LightDirUpdate::InstallAtOffset(0x64A8F0);)   // Reference 13.84
-            XLOG("frame rate: unlocked (the game's own frame time step), fg_mode %d\n", cfg.fgMode);
-            return;
-        }
         FrameStep::InstallAtOffset(game::FrameStep);
         EffectSpeed::InstallAtOffset(game::EffectSpeedStore);
         MenuWait::InstallAtOffset(game::MenuWaitStoreA);
         MenuWait::InstallAtOffset(game::MenuWaitStoreB);
+        UiCtrlUpdate::InstallAtOffset(game::UiCtrl_Update);
         WindStep::InstallAtOffset(game::WindStepMul);
         CameraStick::InstallAtOffset(game::CameraStickRotate);
         Code(game::QteFactor, 0x1E2E1008);   // Reference 13.29
         hooked = true;
         WorkCpuSyncPolled::InstallAtOffset(game::WorkCpuSyncPolled);   // Reference 13.30
+        RenderSyncLimit::InstallAtOffset(game::RenderSyncLimit);   // Reference 13.31
         DrBudget::InstallAtOffset(game::DrBudgetUse);
         FrameSyncSec::InstallAtOffset(game::DevGraph_GetFrameSyncSec);
         FrameworkBeginFrame::InstallAtOffset(game::Framework_BeginFrameTail);
@@ -404,7 +299,11 @@ namespace fps {
         RenderSpeed::InstallAtOffset(game::DrMan_SpeedStoreB);
         ThreadRenderRead::InstallAtOffset(game::RunSingle_ThreadRenderRead);   // Reference 13.32
         BeforeUpdate::InstallAtOffset(game::RunSingle_BeginUpdateCall);
-        if (cfg.frameGeneration) DispLoading::InstallAtOffset(game::MenuFade_DispLoading);
+        if (cfg.frameGeneration) {
+            DispLoading::InstallAtOffset(game::MenuFade_DispLoading);
+            MovieOpen::InstallAtOffset(game::Movie_Open); MovieOpenSized::InstallAtOffset(game::Movie_OpenSized);   // Reference 13.60
+            MovieClose::InstallAtOffset(game::Movie_Close);
+        }
         DrManEnd::InstallAtOffset(game::DrMan_End);
         XDBG(DrMeasure::InstallAtOffset(game::DrMeasured);)   // Reference 13.33
         XLOG("frame rate: unlocked, fg_mode %d\n", cfg.fgMode);
@@ -414,7 +313,7 @@ namespace fps {
     bool FrameGenerationWanted() { return fgWanted; }
     XDBG(float LastDrLoad() { return lastLoad; })
     bool Locked() { return locked; }
-    void AfterPresent(NVNwindow* window) {   // Reference 13.65
+    void AfterPresent(NVNwindow* window) {   // Reference 13.58
         if (!unlocked || !window || !setInterval || !nvnhook::ProcsReady()) return;
         const int shown = nvn.WindowGetPresentInterval(window);
         XDBG(if (shown != shownInterval && fsr::Settings().log) XLOG("present interval after present: %d (set %d)\n", shown, setInterval);)
@@ -431,8 +330,7 @@ namespace fps {
     float FrameRateCap() { return MaxFps(); }
     int EventCategory() { return (int)eventInfo.category; }
     bool EventActive() { return eventActive; }
-    float CutsceneFrame() { return csEvent ? rtmFrame : -1.0f; }   // Reference 13.68
-    float TargetFps() { return MaxFps(); }   // Reference 13.63
+    float TargetFps() { return MaxFps(); }   // Reference 13.56
     namespace { float LimiterSeconds() { return fgWanted && fg::Active() ? fg::RealFrameSeconds() : MinRealFrameSeconds(); } }
 
     void OnPresent(NVNwindow* window) {
@@ -440,44 +338,24 @@ namespace fps {
         if (!fg::Enabled()) fg::StartRefreshMonitor();
         XDBG(const bool was = cutscene;)
         // Reference 13.36
-        if (game::Ported(game::CsEvent_OnEnter)) {   // Reference 13.61
-            eventActive = (csEvent && rtmFrame > 1.0f && (!inTitle || inTheater)) || scriptEvent;   // Reference 13.67
-            const uint32_t category = csEvent ? (uint32_t)game::CsEvent_Category : scriptEvent ? (uint32_t)game::ScriptEvent_Category : 0u;
-            if (category != eventInfo.category) { eventInfo.category = category; eventInfo.count = eventInfo.count + 1; }
-        } else {
-            const uint8_t* fm = game::Ported(game::EventFrameMan_Got) ? *MainVar<uint8_t*>(game::EventFrameMan_Got) : nullptr;
-            eventActive = EventPlaying() && fm && *reinterpret_cast<const float*>(fm + game::EventFrameMan_Frame) > 1.0f;
-            if (eventActive) {
-                const uint32_t id = game::CurrentEventId();
-                if (id != eventInfo.id) { eventInfo.id = id; eventInfo.category = (uint32_t)game::EventCategory(id); eventInfo.count = eventInfo.count + 1; }
-            }
+        const uint8_t* fm = *MainVar<uint8_t*>(game::EventFrameMan_Got);
+        eventActive = EventPlaying() && fm && *reinterpret_cast<const float*>(fm + game::EventFrameMan_Frame) > 1.0f;
+        if (eventActive) {
+            const uint32_t id = game::CurrentEventId();
+            if (id != eventInfo.id) { eventInfo.id = id; eventInfo.category = (uint32_t)game::EventCategory(id); eventInfo.count = eventInfo.count + 1; }
         }
-        {
-            const bool wasCut = cutscene;
-            cutscene = eventActive && (int)eventInfo.category >= CUTSCENE_LOCK_TYPE;   // Reference 13.55
-            presentsSinceCut = wasCut != cutscene ? 0u : std::min<uint32_t>(presentsSinceCut + 1, 1000);   // Reference 13.87
-        }
+        cutscene = eventActive && (int)eventInfo.category >= CUTSCENE_LOCK_TYPE;   // Reference 13.55
         XDBG(if (was != cutscene && cfg.log) XLOG("cutscene %s\n", cutscene ? "starts" : "ends");)
         XDBG(const bool wasWanted = fgWanted;)
-        const bool movie = MoviePlaying();   // Reference 13.74
-        XDBG(static bool wasMovie = false; if (movie != wasMovie && cfg.log) XLOG("movie %s\n", movie ? "playing: no frame generation" : "stopped"); wasMovie = movie;)
         // Reference 13.37
+        const bool movie = cfg.frameGeneration && MoviePlaying();   // Reference 13.61
+        XDBG(static bool wasMovie = false; if (movie != wasMovie && cfg.log) XLOG("movie %s\n", movie ? "playing: no frame generation" : "stopped"); wasMovie = movie;)
         fgWanted = fg::Enabled() && !cfg.fgOffNow && cfg.mode == fsr::MODE_FSR && !loadingIcon && !movie &&
                    (cfg.fgMode == 0 || (cfg.fgMode == 1 && cutscene));   // Reference 13.38
         XDBG(if (wasWanted != fgWanted && cfg.log) XLOG("fg: wanted %s (fg_mode %d)\n", fgWanted ? "on" : "off", cfg.fgMode);)
         unlocked = hooked;
         locked = !unlocked || cutscene;   // Reference 13.39
         if (!unlocked) return;   // Reference 13.40
-        XDBG(DebugPartyTick(); SunTimeTick(); ShadowParmTick();)
-        if (native) {   // Reference 13.62
-            uint64_t now;
-            asm volatile("mrs %0, cntpct_el0" : "=r"(now));
-            const uint64_t last = lastTick;
-            lastTick = now;
-            const float step = last ? std::clamp((float)(now - last) / TICKS_PER_SECOND, locked ? STEP_30 : 1.0f / MAX_FPS, 2.0f * STEP_30) : STEP_30;
-            gameSpeed = step;
-            if (uint8_t* layer = *MainVar<uint8_t*>(game::SpeedObjB)) *reinterpret_cast<float*>(layer + game::SpeedObjB_Step) = step;
-        }
         // Reference 13.41
         const float hz = fg::RefreshHz();
         uint32_t interval = 1;

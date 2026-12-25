@@ -30,9 +30,9 @@
 
             bool Triggered() {
                 nn::fs::FileHandle h;
-                if (R_FAILED(nn::fs::OpenFile(&h, XC2FSR_SD_DIR "/dump_now", nn::fs::OpenMode_Read))) return false;
+                if (R_FAILED(nn::fs::OpenFile(&h, xlog::SdFile("/dump_now"), nn::fs::OpenMode_Read))) return false;
                 nn::fs::CloseFile(h);
-                nn::fs::DeleteFile(XC2FSR_SD_DIR "/dump_now");
+                nn::fs::DeleteFile(xlog::SdFile("/dump_now"));
                 return true;
             }
 
@@ -58,8 +58,8 @@
                 while (st->timestamp == 0 && waited < 3000) { svcSleepThread(1'000'000ll); waited++; }
                 if (st->timestamp == 0) { XLOG("fsr dump: frame %d not finished by the GPU after 3 s, stopped\n", head.index); left = 0; return; }
                 char path[96];
-                nnlibc::Snprintf(path, sizeof(path), XC2FSR_SD_DIR "/dump/fsrin_%03d.bin", head.index);
-                nn::fs::CreateDirectory(XC2FSR_SD_DIR "/dump");
+                nnlibc::Snprintf(path, sizeof(path), "%s/dump/fsrin_%03d.bin", xlog::SdDir(), head.index);
+                nn::fs::CreateDirectory(xlog::SdFile("/dump"));
                 nn::fs::DeleteFile(path);
                 const size_t data = head.ofs[2] + head.bytes[2];
                 nn::fs::FileHandle fh;
