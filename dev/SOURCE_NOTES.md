@@ -1,6 +1,6 @@
-# xc2fsr source notes
+# xc1fsr source notes
 
-Every comment of xc2fsr's own code (source/program, source/debug, tools, dev) lives here. The
+Every comment of xc1fsr's own code (source/program, source/debug, tools, dev) lives here. The
 code keeps `Reference <chapter>.<note>` where the comment was: the chapter is the file, the note its number in that file.
 Each note starts with the code line it belongs to (the line after a whole-line comment, the line itself for a trailing one).
 `dev/notes.py check` verifies that code and document match; `dev/notes.py next <file>` gives the next free reference.
@@ -78,11 +78,28 @@ the memory for the own window (triple buffering), always: carved from frame gene
 ```
 
 #### 1.10
-`if (game::LogoOnly()) { menu::SetGpuMemory(GameHeap(menu::GpuBytes(), 0x1000)); return; }`
+`// Reference 1.10`
 
 ```text
-FPSLocker patch detected (logo-only mode): nothing else boots; only the title label's GPU memory (command buffers + label,
-about 200 KB) is taken from the game's heap
+The game's debug heap (ml::MlMem debug memory, 260 MB, carved from the same malloc as the product heap) shrinks to 16 MB
+before the game creates its heaps (Boot runs at nn::fs::SetAllocator, before ml::WorkRootMem::initialize). Measured (x22d,
+1080p, title + menus + opening + first battle): it never holds more than ~5 MB. The freed ~244 MB stay in the C heap and
+pay for xc1fsr's own memory: frame generation at 1080p (~72 MB from the C heap: its textures don't fit in the 40 MB the
+FSR arena leaves outside it; before this, with only ~46 MB spare, the game's 512 MB graphic-heap malloc failed and the game
+crashed at boot, crash PC new 0x6112C8). User decision
+(2026-10-17): take everything from this block and watch whether the game ever uses more of it (debug builds log its
+lowest free size, 48.20).
+```
+
+#### 1.11
+`if (cfg.output1080p) {   // Reference 1.11`
+
+```text
+1080p: the game's render-target pool (GLIBPXL, 350 MB inside the 512 MB graphic heap) holds the bigger 1080p layout
+targets too and ran out in the party menu with three 3D models (user: crash with 3 members, fine with 2 and at 720p;
+nnSdk assertion in NxSystemThread). Graphic heap +64 MB (576) and GLIBPXL +64 MB (414), paid from the debug heap block
+freed by 1.10 (user: "put everything into that debug block"). Both sizes are read by ml::WorkRoot::initialize / the grlib
+pool init after this boot hook.
 ```
 
 ## 2. source/program/boot.hpp
@@ -163,7 +180,7 @@ debug_dump_site: the program of the first draw from main + site is dumped (shade
 `void HdrWatch(const void* hdr0, const void* hdr1, int parity);`
 
 ```text
-debug_hdr_watch (XC2FSR_HDR_WATCH)
+debug_hdr_watch (XC1FSR_HDR_WATCH)
 ```
 
 #### 3.8
@@ -176,10 +193,10 @@ dispatches, program binds, texture registrations / binds, viewports, scissors ->
 ## 4. source/program/debug.hpp
 
 #### 4.1
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
-Release / debug builds. `make DEBUG=1` defines XC2FSR_DEBUG and compiles source/debug: the log (log.txt), diagnostics
+Release / debug builds. `make DEBUG=1` defines XC1FSR_DEBUG and compiles source/debug: the log (log.txt), diagnostics
 (draw census, GPU trace, shader dump, frame probe, FSR / TMAA / bloom probes, the row probe, pool / texture maps, NVN's
 debug layer, uniform logs, pacing statistics), the debug views (modes 4 / 5, fg_debug), the menu's Debug page and its
 GPU-time lines, and their config.ini keys (config_debug.ini lists them). A plain `make` builds the release module:
@@ -188,7 +205,7 @@ none of that is in it. In the release build:
    the binary; variables only the log reads still count as used);
  - the debug config values are compile-time constants (fsr::Config), so code that tests them is removed;
  - debug code that needs a file's internal state lives in source/debug/*.inc, included by that file only with
-   XC2FSR_DEBUG.
+   XC1FSR_DEBUG.
 ```
 
 ## 5. source/program/drawhook.cpp
@@ -228,7 +245,7 @@ sees every draw; debug build: census.hpp), others unchanged
 ## 7. source/program/fg.cpp
 
 #### 7.1
-`extern "C" void xc2fsr_call_on_stack(void (*fn)(void*), void* arg, void* stackTop);`
+`extern "C" void xc1fsr_call_on_stack(void (*fn)(void*), void* arg, void* stackTop);`
 
 ```text
 fn(arg) on another stack: the components build ~28 KB job / pipeline structs on the stack, more than the game's
@@ -534,6 +551,13 @@ generated frame)
 where the generated frame goes in the window texture (Visible)
 ```
 
+#### 7.164
+`// Reference 7.164`
+
+```text
+The generated frames of this job are the full-size composites (genFull[set]); the pacer copies them unscaled (7.165).
+```
+
 #### 7.43
 `std::atomic<uint64_t> pushed{0}, sent{0};`
 
@@ -716,6 +740,13 @@ opaque panels: the real frame's pixels there are exactly them
 the frames between the last real one and this, in time order
 ```
 
+#### 7.165
+`// Reference 7.165`
+
+```text
+Full-size composite: the pacer copies it 1:1 into the visible rectangle (no scaling, already at the visible size).
+```
+
 #### 7.68
 `XDBG(if (DebugSendTest(j, k)) {} else)`
 
@@ -810,14 +841,14 @@ optical flow has no time
 ```
 
 #### 7.81
-`j.fi.xc2fsrTime = j.count == 1 ? 0.0f : j.times[k];`
+`j.fi.xc1fsrTime = j.count == 1 ? 0.0f : j.times[k];`
 
 ```text
 0: AMD's 0.5 (one generated frame: AMD's dispatch exactly)
 ```
 
 #### 7.82
-`backend::SetHalfTime(j.fi.xc2fsrTime == 0.0f || j.fi.xc2fsrTime == 0.5f);`
+`backend::SetHalfTime(j.fi.xc1fsrTime == 0.0f || j.fi.xc1fsrTime == 0.5f);`
 
 ```text
 t = 0.5 (2x, 4x's middle frame): the passes with t compiled in (bit-exact the same, fewer instructions)
@@ -1008,6 +1039,14 @@ only while frame generation is wanted: nothing reads it otherwise (p168: the GPU
 was between the window's draws 0 and 1, where this copy goes)
 ```
 
+#### 7.166
+`// Reference 7.166`
+
+```text
+With the full-size UI the HUD-less image is copied at the visible size into hudCap[parity of the frame being drawn] (the
+Present that follows uses frames & 1 after its frames++); capturedFull tells Present which path took the copy.
+```
+
 #### 7.109
 `nvn.CommandBufferBarrier(cmd, NVN_BARRIER_ORDER_PRIMITIVES_BIT);`
 
@@ -1031,6 +1070,41 @@ moment of display)
 
 ```text
 whole refreshes of the minimum real frame time (rounded up unless within a quarter)
+```
+
+#### 7.167
+`// Reference 7.167`
+
+```text
+UiFullInit: the shader (key FNV-1a "fg/xc1fsr_ui_full.code.bin" / ".control.bin" in shaders.pak, sizes and CRC32 of the
+build) after frame generation's shaders in the code / control memory, its own shader code pool (4 KB), the texture pool
+in the 7.170 block (hudCap: window size and format; genFull: window size, format, image), descriptors in frame
+generation's pools (backend::RegisterTexture 9.60, also for genSets to sample them), a constant ring CMD_SLOTS x MAX_GEN
+x 256 bytes. Any failure leaves uiFull off.
+```
+
+#### 7.168
+`// Reference 7.168`
+
+```text
+Descriptors of the game's window textures (the real frames) registered on first use.
+```
+
+#### 7.169
+`// Reference 7.169`
+
+```text
+Set up the full-size UI once frame generation's resources exist (window size and format known).
+```
+
+#### 7.170
+`// Reference 7.170`
+
+```text
+Memory for the full-size UI at boot: (2 + sets x generated frames) textures of the display size with the rows padded to
+128 as NVN stores them (1920x1152 at 1080p, 1280x768 at 720p, + 128 KB alignment each; 1088 rows were too few: at 1080p
+only 2x fitted, 3x / 4x fell back to the half-size UI), outside the C heap when it fits, else from the game's heap.
+1080p: 36 MB at 2x, 70 MB at 4x (pipeline 2).
 ```
 
 #### 7.112
@@ -1181,6 +1255,14 @@ the window texture gets the generated frame
 else no HUD-less frame this frame: the UI is interpolated too
 ```
 
+#### 7.171
+`// Reference 7.171`
+
+```text
+Full-size UI: the scaled HUD-less image for frame generation comes from hudCap; a frame without a HUD-less copy (no UI
+drawn after the 3D frame) copies the frame itself into hudCap and the HUD-less input (its UI = none).
+```
+
 #### 7.132
 `static NVNcopyRegion lastVisible{};`
 
@@ -1200,6 +1282,14 @@ log = 1: a line every 15 generated frames and on every reset
 
 ```text
 fg_debug 1 / 2
+```
+
+#### 7.172
+`// Reference 7.172`
+
+```text
+Full-size UI: frame generation sees the HUD-less image as the back buffer and gets no separate HUD-less input, so its
+output has no UI (the full-size composite adds it).
 ```
 
 #### 7.135
@@ -1254,6 +1344,25 @@ AMD's output keeps the interpolation pass's alpha (the inpainting weight, 0 on m
 pass writes nothing; the Switch compositor shows alpha 0 as black. The window gets opaque pixels: alpha = 1.
 ```
 
+#### 7.173
+`// Reference 7.173`
+
+```text
+The composite per generated frame: generated (display size, linear) + real frame (window texture at the visible offset)
++ its HUD-less copy -> genFull[set][k] at the visible size. In the game's queue right after frame interpolation, so it
+reads the game's two window textures before the next frame is drawn into them; genFull[set] is reused only after the
+pacer finished job p-2 (7.144), hudCap after the next frame's capture which comes later in the queue.
+```
+
+#### 7.174
+`// Reference 7.174`
+
+```text
+Which real frame's UI (user): the nearest in time, the newest on a tie. Generated frame k is at times[k] of the way from
+the previous real frame to the newest: 2x 0.5 -> newest; 3x 1/3 previous, 2/3 newest; 4x 1/4 previous, 1/2 and 3/4
+newest. Without a valid previous frame (start, reset, scene change, previous not composited): newest.
+```
+
 #### 7.142
 `XDBG(DebugProbeRows(cb, outs[0]);)`
 
@@ -1274,6 +1383,13 @@ the generated frame into the window texture
 ```text
 own window: the pacer's copies of the previous frame (out of `generated` and the game's texture) come first
 fg_pipeline 2: of the job before it (the one with this frame's output set; the game's textures: their acquire)
+```
+
+#### 7.175
+`// Reference 7.175`
+
+```text
+This frame becomes the previous one for the next composite.
 ```
 
 #### 7.145
@@ -1399,6 +1515,26 @@ the pacer (own window, also without frame generation) already has the display's 
 refresh: no monitor. A second GetDisplayVsyncEvent fails (0xa72, seen on XCDE with frame generation off).
 ```
 
+#### 7.160
+`// Reference 7.160`
+
+```text
+XCDE: the HUD-less image is taken right before the first window draw after the game's final 3D draw (the TMAA
+sharpness draw, 20.133), not before a fixed draw number. The order of the window draws varies: in many scenes (all
+logged cutscene frames) the game first draws the sky colour into the window (ml::DrPixlSkyDome::renderColorBackground),
+then the 3D frame (TMAA sharpness), then the UI (layer::LayerObjTop* finalRender); elsewhere the 3D frame is draw 0. With
+the fixed number 1 the HUD-less copy was taken before the 3D frame in the sky-colour scenes (only sky colour): frame
+generation took the whole picture as UI (user: UI blinking on generated frames). fg_hudless_draw is only the fallback
+when the final 3D draw was not seen; -1 still turns the HUD-less image off.
+```
+
+#### 7.161
+`// Reference 7.161`
+
+```text
+Window draw number of the game's final 3D draw in this frame (-1 = not yet), reset at the present.
+```
+
 #### 7.162
 `// Reference 7.162`
 
@@ -1407,7 +1543,7 @@ Full-size UI over generated frames (user: the UI on generated frames was soft: f
 size and AMD's frame interpolation put the UI in at that size). Own memory block (7.170): two full-size HUD-less copies
 (hudCap, newest and previous real frame, alternating by frame parity) and one full-size output per generated frame and
 pipeline set (genFull). Frame generation gets the HUD-less image on both sides (no UI in its output); the shader
-xc2fsr_ui_full (shaders/fg) scales each generated frame to the visible window size and puts the UI back from a real
+xc1fsr_ui_full (shaders/fg) scales each generated frame to the visible window size and puts the UI back from a real
 frame (7.173). uiFull = all of it set up (7.169); otherwise the old path (AMD's UI at half size).
 ```
 
@@ -1417,105 +1553,6 @@ frame (7.173). uiFull = all of it set up (7.169); otherwise the old path (AMD's 
 ```text
 The previous real frame's window texture index; prevValid = its full-size HUD-less copy and UI composite were made
 (cleared when a frame is not generated). Needed for 3x / 4x (7.174).
-```
-
-#### 7.164
-`// Reference 7.164`
-
-```text
-The generated frames of this job are the full-size composites (genFull[set]); the pacer copies them unscaled (7.165).
-```
-
-#### 7.165
-`// Reference 7.165`
-
-```text
-Full-size composite: the pacer copies it 1:1 into the visible rectangle (no scaling, already at the visible size).
-```
-
-#### 7.166
-`// Reference 7.166`
-
-```text
-With the full-size UI the HUD-less image is copied at the visible size into hudCap[parity of the frame being drawn] (the
-Present that follows uses frames & 1 after its frames++); capturedFull tells Present which path took the copy.
-```
-
-#### 7.167
-`// Reference 7.167`
-
-```text
-UiFullInit: the shader (key FNV-1a "fg/xc2fsr_ui_full.code.bin" / ".control.bin" in shaders.pak, sizes and CRC32 of the
-build) after frame generation's shaders in the code / control memory, its own shader code pool (4 KB), the texture pool
-in the 7.170 block (hudCap: window size and format; genFull: window size, format, image), descriptors in frame
-generation's pools (backend::RegisterTexture 9.60, also for genSets to sample them), a constant ring CMD_SLOTS x MAX_GEN
-x 256 bytes. Any failure leaves uiFull off.
-```
-
-#### 7.168
-`// Reference 7.168`
-
-```text
-Descriptors of the game's window textures (the real frames) registered on first use.
-```
-
-#### 7.169
-`// Reference 7.169`
-
-```text
-Set up the full-size UI once frame generation's resources exist (window size and format known).
-```
-
-#### 7.170
-`// Reference 7.170`
-
-```text
-Memory for the full-size UI at boot: (2 + sets x generated frames) textures of the display size with the rows padded to
-128 as NVN stores them (1920x1152 at 1080p, 1280x768 at 720p, + 128 KB alignment each; 1088 rows were too few: at 1080p
-only 2x fitted, 3x / 4x fell back to the half-size UI), outside the C heap when it fits, else from the game's heap.
-1080p: 36 MB at 2x, 70 MB at 4x (pipeline 2).
-```
-
-#### 7.171
-`// Reference 7.171`
-
-```text
-Full-size UI: the scaled HUD-less image for frame generation comes from hudCap; a frame without a HUD-less copy (no UI
-drawn after the 3D frame) copies the frame itself into hudCap and the HUD-less input (its UI = none).
-```
-
-#### 7.172
-`// Reference 7.172`
-
-```text
-Full-size UI: frame generation sees the HUD-less image as the back buffer and gets no separate HUD-less input, so its
-output has no UI (the full-size composite adds it).
-```
-
-#### 7.173
-`// Reference 7.173`
-
-```text
-The composite per generated frame: generated (display size, linear) + real frame (window texture at the visible offset)
-+ its HUD-less copy -> genFull[set][k] at the visible size. In the game's queue right after frame interpolation, so it
-reads the game's two window textures before the next frame is drawn into them; genFull[set] is reused only after the
-pacer finished job p-2 (7.144), hudCap after the next frame's capture which comes later in the queue.
-```
-
-#### 7.174
-`// Reference 7.174`
-
-```text
-Which real frame's UI (user): the nearest in time, the newest on a tie. Generated frame k is at times[k] of the way from
-the previous real frame to the newest: 2x 0.5 -> newest; 3x 1/3 previous, 2/3 newest; 4x 1/4 previous, 1/2 and 3/4
-newest. Without a valid previous frame (start, reset, scene change, previous not composited): newest.
-```
-
-#### 7.175
-`// Reference 7.175`
-
-```text
-This frame becomes the previous one for the next composite.
 ```
 
 ## 8. source/program/fg.hpp
@@ -1870,7 +1907,7 @@ a binding name for the log (the recording thread only: one static buffer)
 ```
 
 #### 9.24
-`if (first < 0 && !XC2FSR_DEBUG_BUILD && effect == FFX_EFFECT_FRAMEINTERPOLATION && pass == FFX_FRAMEINTERPO...`
+`if (first < 0 && !XC1FSR_DEBUG_BUILD && effect == FFX_EFFECT_FRAMEINTERPOLATION && pass == FFX_FRAMEINTERPO...`
 
 ```text
 release: AMD's debug view pass has no shader (fg_debug is debug-only, it never runs): an empty pipeline (RecordCompute skips it)
@@ -1972,7 +2009,7 @@ recorded when scheduled
 `bool LoadPrograms(uint8_t* code, size_t codeBytes, uint8_t* control) {`
 
 ```text
------------------------------------------------------------------- shaders (XC2FSR_SD_DIR/shaders, like FSR's)
+------------------------------------------------------------------ shaders (XC1FSR_SD_DIR/shaders, like FSR's)
 ```
 
 #### 9.39
@@ -2031,7 +2068,6 @@ the game's pools again: pool bindings stay on the queue for the command buffers 
 dispatch profile, fg_max_jobs
 ```
 
-
 #### 9.47
 `constexpr int FG_STRIPS = 16;`
 
@@ -2044,19 +2080,21 @@ vertical strips. w = a width near FG_STRIPS (within a quarter) that divides the 
 Same pixels and work per group (fgtest bit-exact)
 ```
 
+
 #### 9.48
 `if (const int w = gx && gy ? StripWidth(pass, gx, gz) : 0; w > 0) nvn.CommandBufferDispatchCompute(cmd, w, gy, gx / w);   // Reference 9.48`
 
 ```text
 strip-ordered dispatch (9.47)
 ```
-
-#### 9.49
-`nvn.CommandBufferBindProgram(cmd, &programs[pass XDBG(+ AltOffset(pass))], NVN_SHADER_STAGE_COMPUTE_BIT);   // Reference 9.49`
+#### 9.60
+`// Reference 9.60`
 
 ```text
-debug fg_alt: an alternative build of the pass (same bindings) instead of the pass's own program (41.9)
+RegisterTexture / BindPools / LinearSampler: descriptors for textures outside frame generation's resources (full-size UI)
+in this backend's pools, the pools on a command buffer, the linear clamp sampler.
 ```
+
 ## 10. source/program/fg_backend.hpp
 
 #### 10.1
@@ -2069,12 +2107,16 @@ and dispatch; jobs are recorded into the command buffer set with SetCommandBuffe
 AMD's backends execute them), so no job list is kept (a job is ~28 KB).
 ```
 
-#### 9.60
-`// Reference 9.60`
+## 10. source/program/fg_backend.hpp
+
+#### 10.1
+`#include "debug.hpp"`
 
 ```text
-RegisterTexture / BindPools / LinearSampler: descriptors for textures outside frame generation's resources (full-size UI)
-in this backend's pools, the pools on a command buffer, the linear clamp sampler.
+FidelityFX SDK backend on NVN for the frame generation components (FSR 3.1 optical flow + frame interpolation, AMD's
+own component code in source/ffx). The components call this interface to create resources, bind them by shader name
+and dispatch; jobs are recorded into the command buffer set with SetCommandBuffer as they are scheduled (in the order
+AMD's backends execute them), so no job list is kept (a job is ~28 KB).
 ```
 
 #### 10.2
@@ -2083,7 +2125,7 @@ in this backend's pools, the pools on a command buffer, the linear clamp sampler
 ```text
 GPU memory (4 KB aligned, sizes 4 KB multiples): textures (CPU no access), data (descriptor pools, constant ring,
 buffers, uploads; CPU uncached), shader code (ShaderCodeBytes) and control sections (ShaderControlBytes, CPU memory).
-Loads the frame generation shaders from XC2FSR_SD_DIR/shaders (false: missing / another version).
+Loads the frame generation shaders from XC1FSR_SD_DIR/shaders (false: missing / another version).
 ```
 
 #### 10.3
@@ -2146,7 +2188,7 @@ a row piece of every resource -> gpu
 `// Reference 10.11`
 
 ```text
-Descriptors and pools for xc2fsr's own passes on frame generation's command buffer (full-size UI, 7.167).
+Descriptors and pools for xc1fsr's own passes on frame generation's command buffer (full-size UI, 7.167).
 ```
 
 ## 11. source/program/fg_passes.hpp
@@ -2162,7 +2204,7 @@ half: 1 = the pass's variant with the generated frame's time t = 0.5 compiled in
 ```
 
 #### 11.2
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
 AMD's debug view (fg_debug 1): debug build only
@@ -2175,14 +2217,6 @@ AMD's debug view (fg_debug 1): debug build only
 largest SCRATCH_MEM_BYTES_PER_WARP of these passes (ffx_frameinterpolation_disocclusion_mask_pass_t2)
 ```
 
-
-#### 11.4
-`FGP_ALT_GAME_MOTION_VECTOR_FIELD_T2_1, FGP_ALT_GAME_MOTION_VECTOR_FIELD_T2_2, FGP_ALT_GAME_MOTION_VECTOR_FIELD_T2_3,   // Reference 11.4`
-
-```text
-debug: alternative builds of two passes for fg_alt (fg_backend 41.9); they use their base pass's binding table, so an alt
-must have the same slots (checked when building them)
-```
 ## 12. source/program/fg_shaders_manifest.hpp
 
 #### 12.1
@@ -2296,7 +2330,7 @@ the game ran 80-100 FPS with a 1/60 floor = the whole game 1.3-1.7x too fast (us
 `XDBG(DebugCutTicks(now, last, step);)`
 
 ```text
-the event timeline's advance per tick (off: XC2FSR_CUT_TICK_LOG)
+the event timeline's advance per tick (off: XC1FSR_CUT_TICK_LOG)
 ```
 
 #### 13.14
@@ -2361,7 +2395,7 @@ the game multiplies this by its interval global (always 1 now, 13.43) before div
 `ctx->S[0] = 1.0f / (float)TargetFps();   // Reference 13.22`
 
 ```text
-refresh rate / vsync_interval (13.56): the whole frame time, no fixed margin (user: the
+refresh rate / vsync_interval (13.63): the whole frame time, no fixed margin (user: the
 margin is only dynres_margin; the 0.85 here made capped gameplay keep ~19 % headroom with dynres_margin 5)
 ```
 
@@ -2629,15 +2663,69 @@ locked), 1 = simple talk scenes (text bubbles, fine at 60), 3 = directed with si
 ```
 
 #### 13.56
-`float TargetFps() { return MaxFps(); }   // Reference 13.56`
+`if (!game::Ported(game::FrameStep)) {   // Reference 13.56`
+
+```text
+frame rate unlock not ported: only the limiter sleep (render thread) is installed; the game keeps its own frame rate
+and present interval, fps:: state stays "locked"
+```
+
+#### 13.57
+`HOOK_DEFINE_INLINE(RenderSpeedBits) {   // Reference 13.57`
+
+```text
+XCDE's DrMan::beginSetup site: the renderer speed is in s0 and, as raw bits, in w8 (stored as is to + 14400): both scaled
+```
+
+#### 13.58
+`bool native = false;`
+
+```text
+native = the game steps by its own measured frame time (XCDE: fw::Applet::wkUpdate dt = the frame's measured time,
+at most 2 x 1/30), so no frame step hook is needed. Cutscene state from the event sequences' onEnter / onLeave
+(game::SeqCsEvent = realtime cutscenes, game::SeqScriptEvent = scripted talk events)
+```
+
+#### 13.59
+`if (game::Ported(game::CsEvent_OnEnter)) {   // Reference 13.59`
+
+```text
+event sequence hooks (both kinds call fw::RenderParam::setEventScene on enter / leave)
+```
+
+#### 13.60
+`native = true;   // Reference 13.60`
+
+```text
+unlock with the native step: DR budget, renderer speed (material animations step 1/30 per render frame) and the
+layer (UI) step are what still assume 30 FPS
+```
+
+#### 13.61
+`if (game::Ported(game::CsEvent_OnEnter)) {   // Reference 13.61`
+
+```text
+category for the overlay and the lock: realtime cutscene 4 (locked at 30 like XC2 T3+), scripted event 2 (unlocked)
+```
+
+#### 13.62
+`if (native) {   // Reference 13.62`
+
+```text
+present-to-present time (clamped 1/120 .. 2/30, 1/30 minimum while locked) = gameSpeed (dynres, renderer speed)
+and the layer manager step (+0x70; XCDE initializes 30 FPS / 1/30 there)
+```
+
+#### 13.63
+`float TargetFps() { return MaxFps(); }   // Reference 13.63`
 
 ```text
 dynamic resolution's frame rate = what vsync_interval gives (refresh rate / interval). There is no dynres_fps_target any
 more (user: a target can't go above that cap, so the setting was useless; removed with its menu item)
 ```
 
-#### 13.57
-`int setInterval = 0, shownInterval = 0;   // Reference 13.57`
+#### 13.64
+`int setInterval = 0, shownInterval = 0;   // Reference 13.64`
 
 ```text
 present interval we set (vsync_interval, or 30 FPS in cutscenes) and the one the window has right after the game's real
@@ -2645,37 +2733,234 @@ present (14.11). Another tool (user: FPSLocker can change it without us knowing)
 ForcedInterval is that value and MaxFps (frame limiter, dynamic resolution) follows it instead of vsync_interval
 ```
 
-#### 13.58
-`void AfterPresent(NVNwindow* window) {   // Reference 13.58`
+#### 13.65
+`void AfterPresent(NVNwindow* window) {   // Reference 13.65`
 
 ```text
-the window's present interval after the real present (14.11), kept in shownInterval (13.57)
+the window's present interval after the real present (14.11), kept in shownInterval (13.64)
 ```
-
-#### 13.59
-`// Reference 13.59`
+#### 13.66
+`volatile float rtmFrame = 0;   // Reference 13.66`
 
 ```text
-Pre-rendered movies (opening, movie parts of cutscenes, arts preview videos) play through fw::MovieManager (opened by
-gf::GfMovieManager::open from event::MovieManager::preload / play and gf::GfArtsMovie). Frame generation on a movie only
-repeats the video frame (no game motion vectors) while costing the FG GPU time (same as xc1fsr 13.72). Both open()
-overloads store the manager and mark a movie open, close() clears it (open() itself calls close() first, the mark is set
-after). MoviePlaying() = open and fw::MovieManager::isplaying() (null player -> false).
+XCDE: the play position of the running cutscene (game::RtmEvtSequence::playFrameSec hook, 20.117) in 30 fps frames
+(seconds at +0xA610 x 30), reset when a SeqCsEvent starts or ends. XC2's event::FrameManager frame (20.70) has no XCDE
+global; this is its counterpart.
 ```
 
-#### 13.60
-`MovieOpen::InstallAtOffset(game::Movie_Open); MovieOpenSized::InstallAtOffset(game::Movie_OpenSized);   // Reference 13.60`
+#### 13.67
+`eventActive = (csEvent && rtmFrame > 1.0f) || scriptEvent;   // Reference 13.67`
 
 ```text
-the movie hooks (20.108), only with frame generation (the only reader)
+as in XC2 (event frame > 1): a SeqCsEvent counts as a cutscene only once its sequence has played past frame 1, and
+not while the title sequence runs (its background / demo events: 13.69), except Event Theater. The title menu must not
+count as a cutscene (user, 2026-10-17).
 ```
 
-#### 13.61
-`const bool movie = cfg.frameGeneration && MoviePlaying();   // Reference 13.61`
+#### 13.68
+`float CutsceneFrame() { return csEvent ? rtmFrame : -1.0f; }   // Reference 13.68`
 
 ```text
-no frame generation while a movie plays (13.59); the debug log says when a movie starts / stops
+the play frame of 13.66 for fsr::EventFrame (16.282): overlay "cutscene N", debug logs.
 ```
+
+#### 13.69
+`volatile bool inTitle = false, inTheater = false;`
+
+```text
+XCDE: game::SeqTitle (20.118). The title plays its background event as a SeqCsEvent with a running sequence (frame
+413 on the console), so title = between SeqTitle::onEnter and onLeave. Event Theater (opened from the title,
+setupEventTheater2) plays real cutscenes: inTheater from there until the title shows again (playEvent / openTitle).
+```
+
+#### 13.72
+`// Reference 13.72`
+
+```text
+Pre-rendered movies (e.g. the first half of the opening) play inside cutscenes (game::RtmEvtMovie / RtmEvtSequence call
+fw::MovieManager::open / play / close). Frame generation on a movie only repeats the video frame (user: "that were videos"):
+no game motion vectors, so a generated frame is a copy and the cutscene looks like 30 fps anyway while costing ~11 ms.
+open() (returns true on success) stores the manager and marks a movie open; close() clears it. MoviePlaying() = open and
+the manager's player (+24) exists and fw::MovieManager::isPlaying() (a call through the player's vtable +104).
+```
+
+#### 13.73
+`// Reference 13.73`
+
+```text
+Hooks on fw::MovieManager::open / close (20.130), installed with the cutscene hooks.
+```
+
+#### 13.74
+`// Reference 13.74`
+
+```text
+No frame generation while a movie plays (13.72); the debug log says when a movie starts / stops.
+```
+
+#### 13.75
+`// Reference 13.75`
+
+```text
+Menu cursor repeat at more than 30 FPS (user: holding the d-pad in the pause menu went into the fast cursor much sooner).
+game::UIInputSendManager::updateEvents adds the UpdateInfo's [1] to its key-down timers (27 sites, ldr s1,[x20,#4]); the
+repeat and the accelerated cursor (game::MenuAccelerateCursorControl, IsTimeRepeat) compare those times. [1] is the
+applet's fixed base step (fw::Applet +540 = 1/30; [2] = +544 is the measured step, [3] = +548 the ratio; both 0 while
+the game is paused, so they can't be used in the pause menu). In native mode the UI is updated once per present: a
+copy of the UpdateInfo with [1] scaled by the measured present step / (1/30) (gameSpeed, 13.62) -> the timers run in
+real time at any frame rate; 30 FPS unchanged.
+```
+
+#### 13.76
+`UiInputUpdate::InstallAtOffset(game::UiInput_UpdateEvents);   // Reference 13.76`
+
+```text
+the menu input hook (13.75, 20.134), installed with the other native-mode hooks
+```
+
+#### 13.77
+`CcStuckCount::InstallAtOffset(game::Cc_StuckCountAdd);   // Reference 13.77`
+
+```text
+the move-counter hook (13.78, 20.135), native mode
+```
+
+#### 13.78
+`// Reference 13.78`
+
+```text
+Party followers walked instead of running above 30 FPS (user: 40 runs, 60 walks; frame drops start running).
+game::CharacterController::syncFrame counts frames in CC +512 (+1 each frame the character is moving but has not
+covered its expected distance; 0 when it has, or stands still). The run check for AI-driven characters
+(PcStateUtil::canTransitionRun) requires that counter < 10, and the follower's walk is restarted when it grows, so at
+30 FPS it stays 0..5, at ~85 FPS it reached 11..12 every cycle: the follower's speed is reset before it reaches the run
+threshold (frame trace x37d: walking speed climbs 0 -> 3.7 in 12 frames, reset; at 30 FPS 0..5 and running). The
+counter is in frames written for 30 FPS: count it in 30 FPS frames instead (fractional time per CC, 64 slots; at 30 FPS
+and below unchanged).
+```
+
+#### 13.79
+`if (count == 0) slot->acc = 0.0f;   // Reference 13.79`
+
+```text
+the game reset the counter since the last increment: start the fraction from zero
+```
+
+#### 13.80
+`// Reference 13.80`
+
+```text
+Time-of-day ease. ml::DrMan::beginSetup eases the renderer's time of day (+14444) toward the game clock's (+14436, set
+every update) by 10% of the gap per rendered frame when the gap is < 0.2 day (else it jumps): a per-frame factor, twice
+as fast at 60 FPS. In native mode with a frame shorter than 1/30 the factor becomes 1 - 0.9^(step x 30) (exp by a 6-term
+series; step = the present step, 13.62): the same ease per second as at 30 FPS. 30 FPS and below unchanged. (Found while
+chasing the shadow sweep of 13.82; the x43d log showed the time of day does not move on that return, so this is not
+that sweep, but normal-play eases such as a clock jump in a script event use it.)
+```
+
+#### 13.81
+`SunTimeEase::InstallAtOffset(game::DrMan_SunTimeEaseMul);   // Reference 13.81`
+
+```text
+the time-of-day ease hook (13.80, 20.138), native mode
+```
+
+#### 13.82
+`// Reference 13.82`
+
+```text
+Shadows sweep after a cut (user: chapter 2 "The Youths Set Out", T4 -> T2 -> T4 -> T2: after the last white fade back
+to T2 the shadows move for 3-4 s as if the sun were pushed; also in vanilla 30 FPS, worse at 60). The cut's environment
+restore (RtmEvtEnv::flush -> setWeatherFrame) starts an environment blend of N frames (DrPixlPostParm +4480). Each
+update ml::DrEnvironmentTime::setWeatherNum counts the remaining frames (+28) down by the renderer speed (DrMan +14400,
+already the measured speed in native mode, 13.53) and stores the blend rate +24 = min(1, 1 / remaining); the light
+callbacks (callback_Calc_Directional / _Ambient) then move the sun direction, color and ambient by rate x the gap per
+rendered frame. At 30 FPS that is a linear move that ends after N frames; at 60 the rate is applied twice per 30 FPS
+frame while remaining drops only by 0.5, so the light moves much faster at the start (the sun visibly swings right
+after the fade). With a step shorter than 1/30 (speed < 1) the rate becomes min(1, speed / remaining): the same linear
+move in the same time as at 30 FPS. A rate of 0 (no blend) or 1 (blend done) is left as is. The vanilla blend itself
+(longer than the fade) stays.
+```
+
+#### 13.83
+`EnvLightBlendRate::InstallAtOffset(game::DrEnvTime_BlendRateStore);   // Reference 13.83`
+
+```text
+the environment light blend rate hook (13.82, 20.139), native mode
+```
+
+#### 13.85
+`// Reference 13.85`
+
+```text
+Shadows sliding across the ground for ~3 s after a cut (user: chapter 2 "The Youths Set Out", T4 -> T2 -> T4 -> T2, the
+last return; also in vanilla 30 FPS; the camera moves, but the shadows settle while it still moves). The shadow light
+direction is fixed (the day/night cycle does not move shadows in this game); what moves is the shadow cascade setup in
+DrPixlPostParm (+876..+896 ranges, +912..+924 splits; the x47d log: 604 -> 1522 over 187 presents at 60 FPS, while
+the shadow cache redraws every tile each frame). Those come from ml::DrEnvColiParameter::calcParams (environment zone
+parameters): cur += (target - cur) x rate. ml::DrEnvColiMan::update starts a zone transition when the camera's
+environment zone changes (remaining 600 frames, rate 0 at +144/+148; then rate = min(1, speed / remaining) per frame, so
+it is already time based, not a frame rate bug). The flashback cut snaps the parameters, the cut back starts the slow
+blend, which the white fade does not cover. A zone change within 15 presents of a cut (cutscene start or end, 13.87) now
+starts as remaining 0, rate 1 (the game's own instant path): the parameters jump with the cut.
+```
+
+#### 13.86
+`if (cut) ctx->D[0] = std::bit_cast<double>(0x3F80000000000000ull);   // Reference 13.86`
+
+```text
+the stored pair is +144 = remaining frames (low float) and +148 = rate (high float): (0.0, 1.0)
+```
+
+#### 13.87
+`presentsSinceCut = wasCut != cutscene ? 0u : std::min<uint32_t>(presentsSinceCut + 1, 1000);   // Reference 13.87`
+
+```text
+presents since the cutscene state last changed (a cut into or out of a T4 cutscene), for 13.85
+```
+
+#### 13.88
+`if (game::Ported(game::CsEvent_OnEnter)) EnvZoneBlendStart::InstallAtOffset(game::EnvColi_ZoneBlendStore);   // Reference 13.88`
+
+```text
+the zone transition hook (13.85, 20.140); needs the cutscene detection (13.61), any frame rate (vanilla has the slide too)
+```
+
+#### 13.89
+`// Reference 13.89`
+
+```text
+The rest of the 13.85 slide (x48d log: the zone change at the last return did not happen, the ramp stayed, 604 -> 1522
+over ~180 presents). The first calcParams call (13.85) takes its rate from DrEnvColiMan +120 = min(1, speed /
+remaining), remaining (+124) = the environment weather blend: set to DrPixlPostParm +4480 (the cut's setWeatherFrame
+frames) when the zone parameter set (+152) or the weather number (+128 vs +4464) changes, counted down by speed. That
+blend is the slide after the last cut. Within 15 presents of a cut (13.87) the frames stored are 0: rate 1, the
+parameters jump with the cut.
+```
+
+#### 13.90
+`if (game::Ported(game::CsEvent_OnEnter)) for (uintptr_t at : game::EnvColi_WeatherBlendStores) EnvWeatherBlendStart::InstallAtOffset(at);   // Reference 13.90`
+
+```text
+the weather blend start hooks (13.89, 20.141)
+```
+
+#### 13.84
+`XDBG(SunDirCalc::InstallAtOffset(0x63EE90); ShadowCacheBuff::InstallAtOffset(0x6B3100); ShadowCacheMdl::InstallAtOffset(0x634870); LightDirUpdate::InstallAtOffset(0x64A8F0);)   // Reference 13.84`
+
+```text
+the 46.13 debug hooks (debug builds only)
+```
+
+#### 13.91
+`HOOK_DEFINE_INLINE(WorkCpuSyncYielded) {`
+
+```text
+ml::WorkCpu::sync on the main thread (called by endRender / swapBank every frame): YieldThread in a loop until the job group is
+done. With nothing else ready on core 0 that is a spin: the longer the render thread / GPU needs (docked 1080p), the more of core 0
+it burns (user 2026-12-25: core 0 maxed in the main menu docked at 1080p, 15 % in handheld). 50 us sleep per poll, as 13.9 (XC2).
+```
+
 ## 14. source/program/fps.hpp
 
 #### 14.1
@@ -2748,14 +3033,21 @@ in use) for the dynres controller (16.258)
 `void AfterPresent(NVNwindow* window);   // Reference 14.11`
 
 ```text
-read back after every real present (nvnhook 32.36): nvnWindowGetPresentInterval, a plain read (user). Not for frame
+read back after every real present (nvnhook 32.32): nvnWindowGetPresentInterval, a plain read (user). Not for frame
 generation's own presents (its pacer owns the interval)
+```
+
+#### 14.12
+`float CutsceneFrame();   // Reference 14.12`
+
+```text
+13.68
 ```
 
 ## 15. source/program/frameprobe.hpp
 
 #### 15.1
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
 debug build only (source/debug/frameprobe.cpp)
@@ -2813,7 +3105,7 @@ output_1080p as read at boot
 ```
 
 #### 16.6
-`#ifndef XC2FSR_ARENA_MB`
+`#ifndef XC1FSR_ARENA_MB`
 
 ```text
 ------------------------------------------------------------------ memory: from the game's heap at boot (boot.cpp)
@@ -2910,7 +3202,7 @@ NvnDims is 368 bytes
 ```
 
 #### 16.19
-`constexpr size_t PROBE_BYTES = XC2FSR_DEBUG_BUILD ? 0x1000 : 0;`
+`constexpr size_t PROBE_BYTES = XC1FSR_DEBUG_BUILD ? 0x1000 : 0;`
 
 ```text
 debug: fsrprobe / mvdebug storage
@@ -2938,7 +3230,7 @@ game TMAA timing: per frame up to GT_POINTS timestamps around the game's own TMA
 ```
 
 #### 16.23
-`constexpr size_t GT_BYTES = XC2FSR_DEBUG_BUILD ? (size_t)GT_POINTS * GT_SLOTS * 16 : 0;`
+`constexpr size_t GT_BYTES = XC1FSR_DEBUG_BUILD ? (size_t)GT_POINTS * GT_SLOTS * 16 : 0;`
 
 ```text
 debug (menu)
@@ -2959,7 +3251,7 @@ depth, 13, 17, bloom in (6), bloom history, bloom out, color in (5)
 ```
 
 #### 16.26
-`constexpr size_t TP_BYTES = XC2FSR_DEBUG_BUILD ? (size_t)TP_POINTS * TP_TEXTURES * 16 : 0;`
+`constexpr size_t TP_BYTES = XC1FSR_DEBUG_BUILD ? (size_t)TP_POINTS * TP_TEXTURES * 16 : 0;`
 
 ```text
 debug
@@ -2982,7 +3274,7 @@ around one point, for BP_FRAMES consecutive frames
 ```
 
 #### 16.29
-`constexpr size_t BP_BYTES = XC2FSR_DEBUG_BUILD ? (size_t)BP_FRAMES * BP_TEXELS * 16 : 0;`
+`constexpr size_t BP_BYTES = XC1FSR_DEBUG_BUILD ? (size_t)BP_FRAMES * BP_TEXELS * 16 : 0;`
 
 ```text
 debug
@@ -3144,7 +3436,7 @@ room the GPU may prefetch past the last shader
 `constexpr uint32_t PAK_MAGIC = 0x4B505358u, PAK_VERSION = 2, PAK_MAX = 1024;`
 
 ```text
-XC2FSR_SD_DIR/shaders.pak (tools/pack_shaders.py): all shaders in one file, no names: an index sorted by the
+XC1FSR_SD_DIR/shaders.pak (tools/pack_shaders.py): all shaders in one file, no names: an index sorted by the
 FNV-1a 32 hash of "<name><suffix>", searched by binary search. Header 16 B ('XSPK', version 2, entry count, 0),
 then 16 B per entry (hash, offset, size, CRC32). The index is read once (first shader) and kept.
 ```
@@ -3406,7 +3698,7 @@ the image descriptor too, when it is used
 ```text
 ------------------------------------------------------------------ tmaa_bloom_raw = 1: TMAA's own history
 TMAA's resolved color (RT0) as the decompiled shader computes it is kept as TMAA keeps it: in the game's hdr[0/1].
-With the draw skipped FSR writes the color copy; xc2fsr copies it into hdr[parity] after its passes (motion blur
+With the draw skipped FSR writes the color copy; xc1fsr copies it into hdr[parity] after its passes (motion blur
 reads that: d50w watch, the only game reader of hdr[]). So each frame the pass reads last frame's blend from
 hdr[parity] (before that copy) and writes this frame's into hdr[parity ^ 1] (no reader). No memory of our own.
 Velocity length (RT3, R16F as the game's) gets a pair of our own at the largest render size (3.7 MB at 1080p).
@@ -3529,7 +3821,7 @@ ffx_spd.h ffxSpdSetup with mips = -1
 `void NativeUpsampleConstants(const float jitter[2], float offSq[12], float boxW[12], float lanczosW[12]) {`
 
 ```text
-xc2fsr native constants (accumulate built with XC2FSR_ACC_NATIVE_CONST): render size == upscale size, so all pixels'
+xc1fsr native constants (accumulate built with XC1FSR_ACC_NATIVE_CONST): render size == upscale size, so all pixels'
 upsample sample offsets are -jitter (+-1): squared offsets of the 9 samples in the paired code's order and their box
 weights exp(-2.3 * d^2)
 ```
@@ -3538,7 +3830,7 @@ weights exp(-2.3 * d^2)
 `for (int i = 0; i < 12; i++) {`
 
 ```text
-Lanczos weights (PairedLanczos2ApproxSq; the kernel bias is 1 at native resolution): XC2FSR_ACC_NATIVE_LANCZOS
+Lanczos weights (PairedLanczos2ApproxSq; the kernel bias is 1 at native resolution): XC1FSR_ACC_NATIVE_LANCZOS
 ```
 
 #### 16.106
@@ -3577,7 +3869,7 @@ always on (a timestamp per pass, negligible): the menu shows the times; profile 
 `template<typename C> void UniformConstants(const C& c, int mip1W, int mip1H, float u[24]) {`
 
 ```text
-xc2fsr (accumulate built with XC2FSR_UNIFORM_CONST): per-frame values the shader computed per pixel (cbNvnDims fU0..fU5)
+xc1fsr (accumulate built with XC1FSR_UNIFORM_CONST): per-frame values the shader computed per pixel (cbNvnDims fU0..fU5)
 ```
 
 #### 16.111
@@ -3621,7 +3913,7 @@ Our output (renderW x renderH) into the game's target
 ```text
 NOT PART OF FSR. skip_tmaa_draw: TMAA's draw was skipped, so prepare_inputs_tmaa writes its depth output (pixel
 object 13, read by the game's sharpening as gTDep) and its bloom output (the bloom input filtered over time).
-Sets the textures and the values of gpu/xc2fsr/xc2fsr_tmaa_aux.h; false: those textures aren't usable (FillSkippedBloom then)
+Sets the textures and the values of gpu/xc1fsr/xc1fsr_tmaa_aux.h; false: those textures aren't usable (FillSkippedBloom then)
 ```
 
 #### 16.117
@@ -3796,7 +4088,7 @@ D24, not inverted: far = 1. Only the render size: prepare_inputs writes and prep
 ```
 
 #### 16.141
-`#ifndef XC2FSR_MERGED_LI`
+`#ifndef XC1FSR_MERGED_LI`
 
 ```text
 native resolution (render == upscale): accumulate computes the luma instability of its own pixel itself
@@ -3804,10 +4096,10 @@ native resolution (render == upscale): accumulate computes the luma instability 
 ```
 
 #### 16.142
-`const bool mergedLi = XC2FSR_MERGED_LI && renderW == upW && renderH == upH;`
+`const bool mergedLi = XC1FSR_MERGED_LI && renderW == upW && renderH == upH;`
 
 ```text
-the native accumulate also assumes an unsigned color format (XC2FSR_INPUT_UNSIGNED: no clamp to 0)
+the native accumulate also assumes an unsigned color format (XC1FSR_INPUT_UNSIGNED: no clamp to 0)
 ```
 
 #### 16.143
@@ -3826,7 +4118,7 @@ so the two passes that make it change nothing and are skipped (the texture is cl
 
 ```text
 NOT PART OF FSR: TMAA's draw skipped this frame -> prepare_inputs also writes Xenoblade 2's TMAA outputs
-(depth for its sharpening, bloom; gpu/xc2fsr/xc2fsr_tmaa_aux.h)
+(depth for its sharpening, bloom; gpu/xc1fsr/xc1fsr_tmaa_aux.h)
 ```
 
 #### 16.145
@@ -4096,28 +4388,21 @@ GPU hang (shadow pass, mode 2 too, not at 720p; fixed in p173): 1 unused, 2 rend
 `put(game::Viewport_Width, 0x52A89E08);`
 
 ```text
-mov w8, #1920.0
-```
-
-#### 16.181
-`put(game::Viewport_Height, 0x52A890E8);`
-
-```text
-mov w8, #1080.0
+1080p: the default viewport size floats (context + 9808 / 9812) written right after the game stores its 1280x720
 ```
 
 #### 16.182
 `put(game::ViLayer_Size, 0xD2C08708);`
 
 ```text
-mov x8, #1080 << 32
+the vi layer size {1920, 1080} (three instructions, see game.hpp)
 ```
 
 #### 16.183
 `put(game::ViLayer_SizeLow, 0xF280F008);`
 
 ```text
-movk x8, #1920
+store as x8 instead of d0
 ```
 
 #### 16.184
@@ -4184,83 +4469,6 @@ mov w0, #1288 (was bl DevGraph::getRootWidth)
 
 ```text
 mov w0, #728 (was bl DevGraph::getRootHeight)
-```
-
-#### 16.193
-`if (!(cfg.debug1080p & 16)) {`
-
-```text
-ptlib's screen-space projection takes the game's 1280x720, not the draw info's 1920x1080 (event haze box)
-```
-
-#### 16.194
-`put(game::PtlOrtho_LoadW, 0x5280A009);`
-
-```text
-mov w9, #1280
-```
-
-#### 16.195
-`put(game::PtlOrtho_CvtW, 0x1E230120);`
-
-```text
-ucvtf s0, w9
-```
-
-#### 16.196
-`put(game::PtlOrtho_LoadH, 0x52805A09);`
-
-```text
-mov w9, #720
-```
-
-#### 16.197
-`put(game::PtlOrtho_CvtH, 0x1E230122);`
-
-```text
-ucvtf s2, w9
-```
-
-#### 16.198
-`if (!(cfg.debug1080p & 32)) {`
-
-```text
-ptlib's screen blur effect: its copy's UV scale and step offsets in the draw info's 1920x1080 units (not 1280x720)
-```
-
-#### 16.199
-`if (!(cfg.debug1080p & 32)) {`
-
-```text
-its two full-screen copy quads: 1280x720 units like ptlib's (patched) projection
-```
-
-#### 16.200
-`put(at + 0, 0x5280A009);`
-
-```text
-mov w9, #1280   (was ldr s0, [x1, #1360])
-```
-
-#### 16.201
-`put(at + 4, 0x52805A0A);`
-
-```text
-mov w10, #720   (was ldr s1, [x1, #1364])
-```
-
-#### 16.202
-`put(at + 8, 0x1E230120);`
-
-```text
-ucvtf s0, w9
-```
-
-#### 16.203
-`put(at + 12, 0x1E230141);`
-
-```text
-ucvtf s1, w10
 ```
 
 #### 16.204
@@ -4658,17 +4866,6 @@ Rewrites the value of every known key in config.ini, keeping its comments and or
 keep it as it is
 ```
 
-#### 16.256
-`if (!(cfg.debug1080p & 64)) {`
-
-```text
-ptlib's quad helper (0x85A5AC, used by the screen blur's copy and blur quads) divides each rect by the draw info's screen
-size (+1360/+1364) to make clip space. The rects are in ptlib's 1280x720 units (patched projection), but docked 1080p
-has 1920x1080 there: every quad came out 2/3 size and shifted (tiled / doubled frames at Crossroads 360-375, 2709-2731,
-5080-5139). Handheld had 1280x720 there, so p211 looked right only in handheld. Divide by 1280x720 instead:
-mov w9,#1280 / #720 for the four loads, ucvtf sN, w9 for their conversions (debug_1080p 64 leaves it out).
-```
-
 #### 16.257
 `const bool early = loadN >= DYNRES_EARLY_N && run > target * DYNRES_EARLY && applied < 5;   // Reference 16.257`
 
@@ -4750,51 +4947,33 @@ into stripes. fsr_sharpness only applies to fsr_sharpening 1 (fixed). Cost on th
 ```
 
 #### 16.275
-`void SweepNext() {`
-
-```text
-fsr_sweep 1 (with profile 1, log 1): every logged 300-frame profile period switches to the next settings variant (base config
-plus one change) and logs "sweep step N: ..."; the next profile line belongs to it. The first period after start is the
-unchanged config
-```
-
-#### 16.276
-`uint32_t g_altCycle = 0;`
-
-```text
-alt_shaders (debug): the program of a pass is replaced by one of its "<name>_alt1..3" builds from shaders.pak (same
-bindings; experiments); 1 = always alt1, 2 = cycle base / alt1 / alt2 / alt3, one slot per logged profile period
-("alt slot N (next profile line)")
-```
-
-#### 16.277
-`bool reconReset = false; int reconW = 0, reconH = 0;   // Reference 16.277`
+`bool reconReset = false; int reconW = 0, reconH = 0;   // Reference 16.275`
 
 ```text
 the accumulate pass (built with XC2FSR_ACC_RESET_RECON) wrote the clear value into the reconstructed previous depth for
 every texel of this render size, so the next frame can skip its clear (0.15 ms at 720p) when the size is the same
 ```
 
-#### 16.278
-`const bool resetRecon = !fg::Enabled();   // Reference 16.278`
+#### 16.276
+`const bool resetRecon = !fg::Enabled();   // Reference 16.276`
 
 ```text
 frame generation reads the reconstructed depth after FSR, so with it the accumulate pass leaves the texture alone
 (cbNvnDims fU5.w = 0) and the clear stays
 ```
 
-#### 16.280
-`constexpr int GROUP_STRIPS = 16;`
+#### 16.278
+`// Reference 16.278`
 
 ```text
-group strips: these passes are built with XC2FSR_GROUP_STRIPS=16 (gpu/xc2fsr/xc2fsr_group.h; the bloom .comp files the
+group strips: these passes are built with XC2FSR_GROUP_STRIPS=16 (gpu/xc1fsr/xc1fsr_group.h; the bloom .comp files the
 same way) and dispatched as (16, groups down, strips): the GPU starts groups in x, y, z order, so it walks the frame in
 16-group-wide vertical strips instead of whole rows, and the texture cache keeps more of what neighbouring groups read.
-Same pixels and work per group (same results). Console, 720p native: 9.47 -> 8.89 ms (16 better than 4, 8, 32, 64)
+Same pixels and work per group (same results). XC2 console, 720p native: 9.47 -> 8.89 ms (16 better than 4, 8, 32, 64)
 ```
 
-#### 16.281
-`case PASS_ACCUMULATE_NL_BIL: case PASS_ACCUMULATE_NL_BIL_SHARP: {   // Reference 16.281`
+#### 16.279
+`case PASS_ACCUMULATE_NL_BIL: case PASS_ACCUMULATE_NL_BIL_SHARP: {   // Reference 16.279`
 
 ```text
 the accumulate variants take the strip width from the dispatch (gl_NumWorkGroups.x, XC2FSR_GROUP_STRIPS=1) and have no
@@ -4804,14 +4983,148 @@ plain ones), so no group ever runs past the right edge
 ```
 
 
-#### 16.282
-`c.fVelocityFactor = 1.0f;   // Reference 16.282`
+#### 16.280
+`c.fVelocityFactor = 1.0f;   // Reference 16.280`
 
 ```text
 FSR's tuning values are AMD's defaults (velocity factor 1, accumulation per frame 1/3, minimum disocclusion accumulation
 -1/3), no longer settings; the shaders have them as constants (ffxnvn XC2FSR_CONST_TUNING, default 1), these constant
 buffer fields only matter for builds with XC2FSR_CONST_TUNING 0
 ```
+
+#### 16.281
+`uintptr_t block = 0;   // Reference 16.281`
+
+```text
+XCDE: the FSR arena comes from the memory heap outside the C heap (nn::os::AllocateMemoryBlock, the ~100 MB the game
+leaves there) when it fits: first console test, the arena from the C heap made the game's own 512 MB malloc fail at boot
+(Data Abort, null pointer). Falls back to the C heap
+```
+#### 16.282
+`if (!game::Ported(game::EventFrameMan_Got)) return fps::EventActive() ? fps::CutsceneFrame() : -1;   // Reference 16.282`
+
+```text
+XCDE has no event::FrameManager global (20.70 = 0): the cutscene frame comes from fps (13.68).
+```
+
+#### 16.283
+`XDBG(if (!(cfg.debug1080p & 256))) {`
+
+```text
+1080p: the XCDE layer engine (newer than XC2's: linked layouts, layer::LayerObjTopGrp) never runs with screen !=
+layout (720p both ways). Linked child layouts (title texts, menu lists, labels, sliders, help bars) were placed at 2/3
+of their position toward the top left: LayerObjTopGrp::updateEndLink scales the child translation by 1 / (screen /
+layout) (LayerShdManager +1500) before CalcPos (1 / screen), which together lose the 1.5 the parent layouts keep.
+Without that factor (20.121) every title / Options element matched the 720p picture (user report 2026-10-17; tests:
+CalcPos / CalcScl / +1500 overrides with 50.43, shots k4-k8, n3, m1-m3). Sizes were already right.
+```
+
+#### 16.284
+`XDBG(if (!(cfg.debug1080p & 512))) put(game::LayerMesh_WinHeightNdc, game::LayerMesh_WinHeightNdc_One);   // Reference 16.284`
+
+```text
+1080p: window frames (9-slice meshes with repeated centre tiles, e.g. the Options panel) had 1.5x borders: its brown title
+bar too tall, corners too big, the body's tiles filling the rest (user, 2026-10-17). Logged (50.45) at 720p and 1080p: the
+frame matrix is equal, its border fractions 1.5x at 1080p (0.04927 -> 0.0739, 0.08571 -> 0.1286). setUniformWinHeight
+multiplies the frame size by 2 / NDC factor (+1508 = 2 x screen / layout): 1 at 720p, 2/3 at 1080p. With 1 (20.124)
+the border fractions are the 720p ones. setUniformWinGaX / GaY values were equal already (not changed).
+```
+
+#### 16.285
+`// Reference 16.285`
+
+```text
+1080p, handheld crop (16.162): in handheld the layer screen is the base 1280x720 (screen = layout), but the UI draws into
+the main render target (the 1920x1080 window texture: Display patch), and binding a target sets the viewport to its size:
+the UI was drawn 1.5x over the whole texture and the crop showed its top left (user, 2026-10-17). While the crop is on, a
+full-display viewport {0, 0, 1920, 1080} on the main target becomes the 1280x720 part the crop shows (origin 0,0 like the
+game's default viewport, which follows the base). Offscreen 1920x1080 targets keep theirs (the Options blurred background
+draws into one). Steps: x16d only after prepareFinalRender (Options panel 1.5x); x17d every full viewport (panel right,
+background shrunk); x18d only setRenderTarget(depth) of the main target (panel / Paused 1.5x again).
+```
+
+#### 16.286
+`XDBG(if (!(cfg.debug1080p & 1024))) LayerPrepareFinal::InstallAtOffset(game::LayerShd_PrepareFinalRender);   // Reference 16.286`
+
+```text
+debug_1080p 1024 leaves the handheld viewport handling (16.285, 16.288) out.
+```
+
+#### 16.287
+`bool onMain = true;          // Reference 16.287`
+
+```text
+the colour target registered last is the main render target (16.288); true until the first register
+```
+
+#### 16.288
+`// Reference 16.288`
+
+```text
+after every render-target register (CGLibState::endRegisterRenderTarget): which target is bound now. setRenderTarget sets
+the viewport before it registers the target, so when the binding moves on or off the main target while the last viewport
+asked for was the full display, the viewport is set again: 1280x720 on the main target, the full size elsewhere.
+```
+
+#### 16.289
+`float last[6] = {};          // Reference 16.289`
+
+```text
+the viewport the game asked for last (as asked, before the crop change)
+```
+
+#### 16.290
+`if (was != crop::onMain && crop::IsFull(crop::last)) {   // Reference 16.290`
+
+```text
+setRenderTarget set the viewport before it registered the target: set it again for the target now bound
+```
+
+#### 16.291
+`// Reference 16.291`
+
+```text
+In handheld crop the scene fills only the top-left 1280x720 of the 1920x1080 main target. The layer Gaussian blur
+filter (layer::LayerFilterGsBlurObj::update, Options / tutorial background) samples the default render target with a UV
+scale/offset that is (1,1)/(0,0) when the render view has no target of its own, i.e. the whole 1920 texture; drawn back
+over the cropped 1280x720 viewport the blurred scene came out at 2/3 size. After the game stores scale+offset in the
+uniform (stp d1, d0, [x9]) this hook replaces the scale with 1280/1920 when the crop is on (the shader multiplies the UV by it: hardware test x20d,
+1.5 shrank the scene to 4/9, 2/3 fills the screen like 720p). debug_1080p 2048 uses the inverse (test of the direction).
+```
+
+#### 16.295
+`// Reference 16.295`
+
+```text
+Bloom passes when the game's TMAA draw is skipped (user: build them from XCDE's own TMAA shader at XC2's speed; XC2's
+fast one as an extra, not XC2's original): bloom_source 1 = original (tmaa_bloom_raw_xcde: XCDE's decompiled TMAA, own
+history), 2 = fast (tmaa_bloom_fsr_xcde: the same with FSR's output as the blended color), 3 = xc2fsr's fast
+(tmaa_bloom_fsr: XC2's TMAA, velocity at the nearest depth of a +-2 gather). XCDE's TMAA differs from XC2's only in that
+velocity sample point (t/tmaacmp.py); its passes read no depth: 2560 / 4608 code bytes vs XC2's 2816 / 4864, same
+registers (40 / 48). (xc2fsr's tmaa_bloom_raw stays in the pass list but is not used.)
+```
+
+#### 16.296
+`// Reference 16.296`
+
+```text
+Save thumbnails (and every other capture of the main frame) in handheld crop showed the scene at 2/3 size with black
+borders (user). ml::DrPixlMan::captureMainFrameBuffer draws a quad that samples the main render target with
+gScal = {(w-1)/w, (h-1)/h, 1/2w, 1/2h} of its full 1920x1080 size, but in handheld crop the scene fills only its
+top-left 1280x720 (16.291). Right after the game points x2 at that vec4 (before setF32SetVec4) the UV scale is
+multiplied by 1280/1920 and 720/1080 when the crop is on.
+```
+
+#### 16.297
+`put(game::LayerManager_ScreenWidth, 0x52A89408);`
+
+```text
+layer::LayerManager::getScreenWidth / Height -> 1280.0 / 720.0 (mov w8, #bits; fmov s0, w8; ret). Only game:: menu code calls them,
+always with layout units (1280x720): area map and affinity chart start position and view size, screen cursor, talk balloons and
+target cursors kept inside the screen. With output_1080p they got 1920x1080: map / chart centred on (960, 540). The layer library
+itself reads the field (+1456 / +1460) directly and keeps the real size.
+```
+
 ## 17. source/program/fsr.hpp
 
 #### 16.264
@@ -4826,8 +5139,23 @@ it. Multiply by the layout size instead: ldr s1,[x8,#1360] (bd455101) / [x8,#136
 ratios written after (+332/+336/+396) are unit-free. Verified live by poking the four instructions (p360 work).
 ```
 
+#### 16.265
+`uint32_t g_uOfs[4] = {U_PS_GPARAM, U_PS_GINPUTSIZE, U_PS_GOUTPUTSIZE, U_PS_GBLMPARM};`
+
+```text
+TMAA pixel-shader uniform offsets of gParam[0], gInputSize, gOutputSize, gBlmParm: XC2 defaults, replaced each frame by
+what getUniformBlockValOfs returns for these names while TMAA renders (the layout may differ in this game)
+```
+
+#### 16.266
+`HOOK_DEFINE_TRAMPOLINE(UniformOfs) {`
+
+```text
+getUniformBlockValOfs: records the offsets above while TMAA renders (+ the debug uniform log)
+```
+
 #### 17.1
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
 A debug config value (debug.hpp): a setting in the debug build, a compile-time constant (its default) in the release
@@ -4884,21 +5212,21 @@ until the config is read
 ```
 
 #### 17.9
-`XC2FSR_DEBUG_VALUE(float, mvDebugGain, 1.0f)`
+`XC1FSR_DEBUG_VALUE(float, mvDebugGain, 1.0f)`
 
 ```text
 ---- debug build (debug.hpp; config_debug.ini): settings there, constants (these defaults) in the release build
 ```
 
 #### 17.10
-`XC2FSR_DEBUG_VALUE(float, mvDebugGain, 1.0f)`
+`XC1FSR_DEBUG_VALUE(float, mvDebugGain, 1.0f)`
 
 ```text
 modes 4 / 5 brightness
 ```
 
 #### 17.11
-`XC2FSR_DEBUG_VALUE(int, probe, 0) XC2FSR_DEBUG_VALUE(int, probeX, -1) XC2FSR_DEBUG_VALUE(int, probeY, -1)`
+`XC1FSR_DEBUG_VALUE(int, probe, 0) XC1FSR_DEBUG_VALUE(int, probeX, -1) XC1FSR_DEBUG_VALUE(int, probeY, -1)`
 
 ```text
 diagnostics (mode 3): per-frame constants + FSR internals along 16 pixels at (probe_x, probe_y) in log.txt
@@ -4906,98 +5234,98 @@ for 8 consecutive frames every 300 frames (-1: centre of the frame)
 ```
 
 #### 17.12
-`XC2FSR_DEBUG_VALUE(int, bloomProbe, 0)`
+`XC1FSR_DEBUG_VALUE(int, bloomProbe, 0)`
 
 ```text
 1: every log_every frames, 16 consecutive frames of TMAA's bloom around (probe_x, probe_y) in log.txt (TMAA must draw)
 ```
 
 #### 17.13
-`XC2FSR_DEBUG_VALUE(int, profile, 0)`
+`XC1FSR_DEBUG_VALUE(int, profile, 0)`
 
 ```text
 1: each FSR pass' GPU time (and the game's TMAA work) logged to log.txt every 300 frames
 ```
 
 #### 17.14
-`XC2FSR_DEBUG_VALUE(int, gpuTrace, 0)`
+`XC1FSR_DEBUG_VALUE(int, gpuTrace, 0)`
 
 ```text
 GPU trace (gputrace.hpp)
 ```
 
 #### 17.15
-`XC2FSR_DEBUG_VALUE(int, dumpTmaaShader, 0)`
+`XC1FSR_DEBUG_VALUE(int, dumpTmaaShader, 0)`
 
 ```text
-the game's TMAA programs to sd .../xc2fsr/dump (shaderdump.cpp)
+the game's TMAA programs to sd .../xc1fsr/dump (shaderdump.cpp)
 ```
 
 #### 17.16
-`XC2FSR_DEBUG_VALUE(int, fogDistance, 1) XC2FSR_DEBUG_VALUE(int, fogVolume, 1) XC2FSR_DEBUG_VALUE(int, cloud...`
+`XC1FSR_DEBUG_VALUE(int, fogDistance, 1) XC1FSR_DEBUG_VALUE(int, fogVolume, 1) XC1FSR_DEBUG_VALUE(int, cloud...`
 
 ```text
 menu Debug page: 0 = not drawn
 ```
 
 #### 17.17
-`XC2FSR_DEBUG_VALUE(int, debug1080p, 0)`
+`XC1FSR_DEBUG_VALUE(int, debug1080p, 0)`
 
 ```text
 debug_1080p: bits leave 1080p patches out (Patch1080p)
 ```
 
 #### 17.18
-`XC2FSR_DEBUG_ARRAY(uint32_t, skipSites, 8) XC2FSR_DEBUG_VALUE(int, skipSiteCount, 0)`
+`XC1FSR_DEBUG_ARRAY(uint32_t, skipSites, 8) XC1FSR_DEBUG_VALUE(int, skipSiteCount, 0)`
 
 ```text
 debug_skip_sites = hex main offsets, comma separated
 ```
 
 #### 17.19
-`XC2FSR_DEBUG_ARRAY(int, cutLogFrame, 8)`
+`XC1FSR_DEBUG_ARRAY(int, cutLogFrame, 8)`
 
 ```text
 debug_cut_log_frame: cutscene frames (overlay "cut N") to log uniforms at
 ```
 
 #### 17.20
-`XC2FSR_DEBUG_ARRAY(int, probeFrame, 64)`
+`XC1FSR_DEBUG_ARRAY(int, probeFrame, 64)`
 
 ```text
 debug_probe_frame: event frames to row-probe (dump/rows_N.bin)
 ```
 
 #### 17.21
-`XC2FSR_DEBUG_VALUE(int, hdrWatch, 0)`
+`XC1FSR_DEBUG_VALUE(int, hdrWatch, 0)`
 
 ```text
 debug_hdr_watch: frames to log the game's draws reading TMAA's hdr[0/1]
 ```
 
 #### 17.22
-`XC2FSR_DEBUG_VALUE(int, frameProbe, 0)`
+`XC1FSR_DEBUG_VALUE(int, frameProbe, 0)`
 
 ```text
 debug_frame_probe (boot): CPU timing of the game's update / render threads (frameprobe.cpp)
 ```
 
 #### 17.23
-`XC2FSR_DEBUG_VALUE(int, skipActive, 0)`
+`XC1FSR_DEBUG_VALUE(int, skipActive, 0)`
 
 ```text
 debug_skip_active: the skip site active from the start (1 = first, 0 = none)
 ```
 
 #### 17.24
-`XC2FSR_DEBUG_VALUE(uint32_t, dumpSite, 0u)`
+`XC1FSR_DEBUG_VALUE(uint32_t, dumpSite, 0u)`
 
 ```text
 debug_dump_site (hex main offset)
 ```
 
 #### 17.25
-`XC2FSR_DEBUG_VALUE(int, fgDebug, 0)`
+`XC1FSR_DEBUG_VALUE(int, fgDebug, 0)`
 
 ```text
 fg_debug: 1 debug view, 2 tear lines, 3 the real frame in the generated frame's place (own window: same pacing,
@@ -5005,70 +5333,70 @@ nothing generated shown), 4 the same at frame generation's resolution (scaled do
 ```
 
 #### 17.26
-`XC2FSR_DEBUG_VALUE(int, nvnDebug, 0)`
+`XC1FSR_DEBUG_VALUE(int, nvnDebug, 0)`
 
 ```text
 NVN debug layer level 1..4 on the game's device (boot setting), messages logged
 ```
 
 #### 17.27
-`XC2FSR_DEBUG_VALUE(int, fgFinish, 0)`
+`XC1FSR_DEBUG_VALUE(int, fgFinish, 0)`
 
 ```text
 after frame generation's presents the CPU waits for the GPU to finish everything
 ```
 
 #### 17.28
-`XC2FSR_DEBUG_VALUE(int, fgP2Test, 0)`
+`XC1FSR_DEBUG_VALUE(int, fgP2Test, 0)`
 
 ```text
 SPD pyramid part 2: 1 = its images of mips 6+ bound as mip 5, 2 = not run
 ```
 
 #### 17.29
-`XC2FSR_DEBUG_VALUE(int, fgSkipJob, 0) XC2FSR_DEBUG_VALUE(int, fgRampFrom, 1)`
+`XC1FSR_DEBUG_VALUE(int, fgSkipJob, 0) XC1FSR_DEBUG_VALUE(int, fgRampFrom, 1)`
 
 ```text
 job N not recorded; the ramp (fg_max_jobs -1) starts at this many jobs
 ```
 
 #### 17.30
-`XC2FSR_DEBUG_VALUE(int, fgMaxJobs, 0)`
+`XC1FSR_DEBUG_VALUE(int, fgMaxJobs, 0)`
 
 ```text
 only the first N frame generation compute jobs of a frame (0: all, -1: none)
 ```
 
 #### 17.31
-`XC2FSR_DEBUG_VALUE(int, drToggle, 0)`
+`XC1FSR_DEBUG_VALUE(int, drToggle, 0)`
 
 ```text
 dynamic resolution flips off <-> on every this many updates
 ```
 
 #### 17.32
-`XC2FSR_DEBUG_VALUE(int, drawCensus, 0) XC2FSR_DEBUG_VALUE(int, censusFrames, 120) XC2FSR_DEBUG_VALUE(int, c...`
+`XC1FSR_DEBUG_VALUE(int, drawCensus, 0) XC1FSR_DEBUG_VALUE(int, censusFrames, 120) XC1FSR_DEBUG_VALUE(int, c...`
 
 ```text
 census.hpp
 ```
 
 #### 17.33
-`XC2FSR_DEBUG_VALUE(int, log, 0)`
+`XC1FSR_DEBUG_VALUE(int, log, 0)`
 
 ```text
 1: write log.txt (everything below needs it)
 ```
 
 #### 17.34
-`XC2FSR_DEBUG_VALUE(int, logFrames, 0)`
+`XC1FSR_DEBUG_VALUE(int, logFrames, 0)`
 
 ```text
 detailed log of the first frames
 ```
 
 #### 17.35
-`XC2FSR_DEBUG_VALUE(int, logEvery, 0)`
+`XC1FSR_DEBUG_VALUE(int, logEvery, 0)`
 
 ```text
 then every N frames (0: never; also the probes' interval)
@@ -5084,11 +5412,13 @@ FSR 3.1 tuning (ffxFsr3UpscalerDispatchDescription): shading change detection (0
 ```
 
 #### 17.37
-`XC2FSR_TUNABLE(int, skipTmaaDraw, 1)   // Reference 17.37`
+`XC1FSR_TUNABLE(int, skipTmaaDraw, 0)   // Reference 17.37`
 
 ```text
-1 (mode 3): skip the game's TMAA draw; tmaa_aux rebuilds its depth and bloom outputs
-release: always 1, no config key (user: setting it to 0 only costs the TMAA draw, ~2 ms); debug key skip_tmaa_draw for A/B
+1 (mode 3): skip the game's TMAA draw; tmaa_aux rebuilds its depth and bloom outputs (bloom from XCDE's own decompiled
+TMAA, 16.295; bloom_source 3 = XC2's fast one). Release: always 1 (user 2026-10-17, as XC2; no config key); debug key
+skip_tmaa_draw for A/B. Measured at the title, handheld 960x544: game GPU 14.05 ms with the game's TMAA, 13.88 ms with
+the skip + XCDE fast bloom (0.61 ms), 14.38 with XCDE original (1.10), 14.02 with XC2 fast (0.75).
 ```
 
 #### 17.38
@@ -5300,7 +5630,7 @@ switch mode now (resets FSR's history)
 `bool SaveConfig();`
 
 ```text
-current settings into XC2FSR_SD_DIR/config.ini (comments kept)
+current settings into XC1FSR_SD_DIR/config.ini (comments kept)
 ```
 
 #### 17.66
@@ -5342,7 +5672,7 @@ Frame generation inputs of the newest FSR dispatch (taken: valid until the next 
 `bool LoadShader(const char* name, const char* suffix, uint8_t* dst, uint32_t bytes, uint32_t crc);`
 
 ```text
-fg_backend loads its shaders like FSR's (XC2FSR_SD_DIR/shaders.pak, size + CRC32 checked)
+fg_backend loads its shaders like FSR's (XC1FSR_SD_DIR/shaders.pak, size + CRC32 checked)
 ```
 
 #### 17.72
@@ -5490,14 +5820,6 @@ up: as many 16 px levels at once as stay predicted under the limit (pixel ratio;
 counts if higher), like the step down (was one level per hold: 14 levels = 7+ s from 504 to 720)
 ```
 
-#### 17.88
-`XC2FSR_DEBUG_VALUE(int, mergedLi, 1)`
-
-```text
-debug merged_li 0: AMD's own luma_instability pass + the plain accumulate at native size instead of the merged
-accumulate_li (A/B for the cutscene specks with Stabilize luma on, Chapter 2 Pupunin cutscene)
-```
-
 #### 16.271
 `bool g_secondaryView = false;`
 
@@ -5525,56 +5847,7 @@ the game's TMAA sharpening: mode 2 as the game, mode 1 off, other views in modes
 main view in mode 3 x game_sharpness, mode 0 off
 ```
 
-#### 17.89
-`XC2FSR_DEBUG_VALUE(int, respReactive, 0)`
-
-```text
-debug resp_reactive 1: TMAA's responsive mask (its shader takes max(mask, ...) as the new frame's weight) as FSR's reactive
-mask (test for horizontal stripes on water in mode 3: mirrored reflections move against the jitter)
-```
-
-#### 17.90
-`XC2FSR_DEBUG_VALUE(int, showInput, 0)`
-
-```text
-debug show_input 1: mode 3 copies the jittered input out instead of running FSR (mode 0 also turns the game's
-TMAA-on flag off, which changes more than the jitter)
-```
-
-#### 17.91
-`XC2FSR_DEBUG_VALUE(int, jitterYFlip, 0)`
-
-```text
-debug: FSR told the opposite vertical jitter (test: water reflections show a 2-row comb in mode 3: screen-space
-reflections mirror the image, so their content moves against the vertical jitter)
-```
-
-#### 17.92
-`XC2FSR_DEBUG_VALUE(int, jitterXDouble, 0)`
-
-```text
-debug: FSR's horizontal jitter x 1 (0), x 2 (1), x -1 (2), x -2 (3); 4 = FSR told no jitter at all. 14 raw jittered frames (show_input, 720p, static rocks): the image moves
-over 0.75-0.9 px horizontally (the full Halton range at scale 1.0) but 0.35-0.55 px vertically (the 0.5 scale)
-```
-
-#### 17.93
-`XC2FSR_DEBUG_VALUE(int, shadingScale, 0)`
-
-```text
-debug: FSR's shading change x 2^n (lake stripes: the probe shows shading change 0.000-0.008 on the water)
-```
-
-
-#### 17.94
-`XC2FSR_DEBUG_VALUE(int, dumpFrames, 0) XC2FSR_DEBUG_VALUE(int, dumpX, -1) XC2FSR_DEBUG_VALUE(int, dumpY, -1) XC2FSR_DEBUG_VALUE(int, dumpW, 0) XC2FSR_DEBUG_VALUE(int, dumpH, 0) XC2FSR_DEBUG_VALUE(int, dumpDepth, 1)`
-
-```text
-FSR input dump (debug/fsr_debug_dump.inc): dump_frames = frames per dump (0 = off), started by the file xc2fsr/dump_now
-(checked every 30 frames, deleted when seen); crop dump_x/dump_y/dump_w/dump_h in render pixels (-1 / 0 = centred / whole
-render size); dump_depth 0 leaves the depth out
-```
-
-#### 17.96
+#### 17.88
 `int anisotropy = 0;`
 
 ```text
@@ -5582,44 +5855,22 @@ anisotropic_filtering: 0 = what the game asks for, 1..4 = 2x/4x/8x/16x forced on
 builds (nvnhook HookSetMaxAnisotropy); read once at the first sampler (restart to change)
 ```
 
-#### 17.97
+#### 17.89
 `int fsrSharpening = 2;`
 
 ```text
 0 = off, 1 = fixed (RCAS with fsr_sharpness), 2 = adaptive (rcas_adapt with ADAPTIVE_SHARPNESS)
 ```
 
-#### 17.98
-`XC2FSR_DEBUG_VALUE(int, fsrSweep, 0)                // Reference 17.98`
-
-```text
-cost sweep of FSR settings for GPU timing (fsr.cpp SweepNext)
-```
-
-#### 17.99
-`XC2FSR_DEBUG_VALUE(int, altShaders, 0)              // Reference 17.99`
-
-```text
-A/B of alternative shader builds (fsr.cpp AltPass)
-```
-
-
-#### 17.100
-`XC2FSR_DEBUG_VALUE(int, fgStrips, 0)                // Reference 17.100`
+#### 17.90
+`XC2FSR_DEBUG_VALUE(int, fgStrips, 0)                // Reference 17.90`
 
 ```text
 frame generation strip width experiment (fg_backend StripOverride, 41.8)
 ```
 
-#### 17.101
-`XC2FSR_DEBUG_VALUE(int, fgAlt, 0)                   // Reference 17.101`
-
-```text
-frame generation alt shader experiment (fg_backend AltOffset, 41.9)
-```
-
-#### 17.102
-`int fgOffNow = 0;                   // Reference 17.102`
+#### 17.91
+`int fgOffNow = 0;                   // Reference 17.91`
 
 ```text
 menu "FG: disable temporarily" (26.98): 1 = frame generation off now (fps.cpp fgWanted, fg.cpp capture). Runtime only, no
@@ -5635,18 +5886,28 @@ Generated from glslc reflection (nvn_pipeline.sh): every resource each FSR pass 
 UBOs are renumbered to 0..2 before glslc (fsrbuild/spv_ubo_remap.py): bindings 0..4 are constant banks, higher ones LDG.
 ```
 
+## 18. source/program/fsr_passes.hpp
+
+#### 18.1
+`#include <cstdint>`
+
+```text
+Generated from glslc reflection (nvn_pipeline.sh): every resource each FSR pass uses and its NVN slot.
+UBOs are renumbered to 0..2 before glslc (fsrbuild/spv_ubo_remap.py): bindings 0..4 are constant banks, higher ones LDG.
+```
+
 #### 18.2
 `{"rw_spd_mip0", BIND_IMAGE, 0},`
 
 ```text
-xc2fsr: mips 0..2 only (the shading change pass reads no more)
+xc1fsr: mips 0..2 only (the shading change pass reads no more)
 ```
 
 #### 18.3
 `{"cbFSR3UPSCALER_t", BIND_UBO, 0},`
 
 ```text
-xc2fsr: no reactive / transparency mask reads (XC2FSR_NO_INPUT_MASKS)
+xc1fsr: no reactive / transparency mask reads (XC1FSR_NO_INPUT_MASKS)
 ```
 
 #### 18.4
@@ -5674,14 +5935,14 @@ native accumulate without luma instability (luma_instability = 0); the _bil vari
 `inline constexpr PassBind k_prepare_inputs_tmaa[] = {`
 
 ```text
-skip_tmaa_draw: prepare_inputs + Xenoblade 2's TMAA outputs (depth for its sharpening, bloom), XC2FSR_PI_TMAA_AUX=1
+skip_tmaa_draw: prepare_inputs + Xenoblade 2's TMAA outputs (depth for its sharpening, bloom), XC1FSR_PI_TMAA_AUX=1
 ```
 
 #### 18.8
 `inline constexpr PassBind k_prepare_inputs_tmaa_depth[] = {`
 
 ```text
-prepare_inputs_tmaa without its bloom (XC2FSR_PI_TMAA_BLOOM 0): tmaa_bloom_raw writes the bloom
+prepare_inputs_tmaa without its bloom (XC1FSR_PI_TMAA_BLOOM 0): tmaa_bloom_raw writes the bloom
 ```
 
 #### 18.9
@@ -5699,7 +5960,7 @@ thin_feature_locks = 0: prepare_reactivity without ComputeThinFeatureConfidence 
 ```
 
 #### 18.12
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
 the debug build's passes
@@ -5709,28 +5970,28 @@ the debug build's passes
 `inline constexpr PassBind k_mvdebug[] = {`
 
 ```text
-xc2fsr's own debug pass (shaders/mvdebug.comp)
+xc1fsr's own debug pass (shaders/mvdebug.comp)
 ```
 
 #### 18.14
 `inline constexpr PassBind k_fsrprobe[] = {`
 
 ```text
-xc2fsr's probe of FSR internals (shaders/fsrprobe.comp)
+xc1fsr's probe of FSR internals (shaders/fsrprobe.comp)
 ```
 
 #### 18.15
 `inline constexpr PassBind k_tmaa_bloom[] = {`
 
 ```text
-xc2fsr (skip_tmaa_draw): TMAA's bloom output as the game's TMAA shader computes it (shaders/tmaa_bloom.comp), after FSR
+xc1fsr (skip_tmaa_draw): TMAA's bloom output as the game's TMAA shader computes it (shaders/tmaa_bloom.comp), after FSR
 ```
 
 #### 18.16
 `inline constexpr PassBind k_tmaa_bloom_raw[] = {`
 
 ```text
-xc2fsr (skip_tmaa_draw, tmaa_bloom_raw): the game's TMAA shader as decompiled, its bloom (shaders/tmaa_bloom_raw.comp)
+xc1fsr (skip_tmaa_draw, tmaa_bloom_raw): the game's TMAA shader as decompiled, its bloom (shaders/tmaa_bloom_raw.comp)
 ```
 
 #### 18.17
@@ -5768,24 +6029,22 @@ luma_instability = 0 (native): no luma instability at all (no luma reads / histo
 rcas_adapt: same resources and slots as rcas (nvn_rcasad/final/slots.json)
 ```
 
+#### 18.22
+`// Reference 18.22`
+
+```text
+XCDE's TMAA bloom passes (shader_src/xc2fsr/tmaa_bloom_*_xcde.comp, made by shader_src/build/conv.py and gen3x.py from
+the Ryujinx decompile of shd_post.wishp "tmaa" variant 7; both scripts reproduce xc2fsr's raw / fsr passes exactly from
+variant 5 = XC2's): xc2fsr's bindings without tCurDepth.
+```
+
 ## 19. source/program/game.cpp
 
 #### 19.1
-`bool FpsLockerPatched() {`
+`bool BuildMatches() {   // Reference 19.1`
 
 ```text
-FPSLocker's patch file (SaltyNX NX-FPS applies its MASTER_WRITE code before our module starts) rewrites these code
-runs of XC2 3.0.1 (quest log waits, effect speed, QTE rings, frame step, wind, DR budget): any word differing from the
-clean main = patched
-```
-
-#### 19.2
-`Mode DetectMode() {`
-
-```text
-user: with FPSLocker's patch only the title label is injected (red box instead of black), and nothing at all when
-the code differs otherwise. Full = every site the module touches (kCheckAll, 4 words each) is the clean 3.0.1 code;
-LogoOnly = FPSLocker patched and the label's sites (title menu update, aligned_alloc, nnMain) are clean; else Off
+all kBuildCheck words present = the build the offsets were taken from
 ```
 
 ## 20. source/program/game.hpp
@@ -5794,63 +6053,76 @@ LogoOnly = FPSLocker patched and the label's sites (title menu update, aligned_a
 `#include <cstdint>`
 
 ```text
-Xenoblade Chronicles 2 3.0.1 (BID 4F5C96E2D97F45AC): what the module needs from the game.
-Offsets are main-relative. Names come from 1.0.0 symbols, matched to 3.0.1 by code.
+Xenoblade Chronicles: Definitive Edition, the target build (main build id 7E1DF8E08D60544B, title 0100FF500E34A000):
+what the module needs from the game. Offsets are main-relative. Port of xc2fsr (XC2 3.0.1): the same Monolith engine
+(ml::, grlib::, layer::). Names come from the symbols of an older XCDE build (build id 92C78BB3DCBBC3F7, 45k
+functions) and were matched to the target by masked code (whole functions equal for the engine parts). An offset of 0
+means "not ported to this game yet": the code checks game::Ported() and leaves that feature out.
 ```
 
 #### 20.2
 `constexpr uintptr_t TMAA_Render         = 0x7F611C;`
 
 ```text
-ml::DrPixlPostObjTMAA::render() - TMAA (the game's TAA), the hook point
+ml::DrPixlPostObjTMAA::render() - TMAA (the game's TAA), the hook point (old 0x80B7D0, the whole function equal)
 ```
 
 #### 20.3
 `constexpr uintptr_t TMAA_RenderTMAA     = 0x7F6214;`
 
 ```text
-ml::DrPixlPostObjTMAA::renderTMAA() / renderSharpnessImpl(type)
+ml::DrPixlPostObjTMAA::renderTMAA() (old 0x80B8D0) / renderSharpnessImpl(type) (old 0x80C2F0): whole functions equal
+to the old build. renderTMAA is XC2's with small changes: defines ENABLE_MOT_EDGE_AA instead of ENABLE_CLAMP_AABB, the
+same uniforms (gParam .. gTVelocityLen), the same pixel objects (5, 6, 3, 1, 13, 15, 17, depth, responsive mask).
 ```
 
 #### 20.4
 `constexpr uintptr_t Grlib_DrawIndexed = 0x7047D4;`
 
 ```text
-the indexed draw behind ml::DrShdDataList::renderTriangle() (renderTriangle = add x0, x0, #0x840; b here): flushes state,
-then tail-calls nvnCommandBufferDrawElements. renderTMAA's only draw (TMAA: AA color, bloom source, color copy MRTs)
-REF: F4 4F BE A9 FD 7B 01 A9 FD 43 00 91 48 24 00 B0 08 51 42 F9 (renderTriangle at 0x7D6C50 branches here)
+grlib::CGLibVtxIndex::drawIndex() (old 0x72E220): ml::DrShdDataList::renderTriangle() = add x0, x0, #0x998; b here.
+Flushes state, then tail-calls nvnCommandBufferDrawElements. renderTMAA's only draw (TMAA: AA color, bloom source,
+color copy MRTs). Context: [main+0x12D2F08] (+0x1070 = the command buffer).
 ```
 
 #### 20.5
 `constexpr uintptr_t Grlib_GetUniformBlockValOfs = 0x6FE148, Grlib_SetF32SetVec4 = 0x6FDA14, Grlib_SetF32Set...`
 
 ```text
-grlib::CGLibShader::getUniformBlockValOfs(block, name) -> offset; grlib::CGLibUniBaseUtility::setF32SetVec4(offset, v)
-/ setF32SetVec4Array(offset, v, count): TMAA's uniforms (gBlmParm ...), matched call by call with the 2.0 build's symbols
-REF: F8 5F BC A9 F6 57 01 A9 F4 4F 02 A9 | F4 4F BE A9 FD 7B 01 A9 FD 43 00 91 | F5 0F 1D F8 F4 4F 01 A9 FD 7B 02 A9
+grlib::CGLibShader::getUniformBlockValOfs(block, name) -> offset (old 0x7245E0); grlib::CGLibUniBaseUtility::
+setF32SetVec4(offset, v) (old 0x7232D0) / setF32SetVec4Array(offset, v, count) (old 0x723330): TMAA's uniforms.
 ```
 
 #### 20.6
 `constexpr uintptr_t TMAA_RenderTMAA_AfterDraw = 0x7F6B7C;`
 
 ```text
-inside renderTMAA: first instruction after TMAA's draw (ldrb w8,[x26,#365] before changeHDRBuff / sharpening), x19 = this
-REF: 48 B7 45 39 A8 00 00 34 60 06 40 F9 E1 0B 40 F9
+inside renderTMAA: first instruction after TMAA's draw: ldrb w8, [x20, #369] (the color copy flag, x20 = the post
+parameter object; XC2: x26, +365) before changeHDRBuff / sharpening, x19 = this. Old 0x80C22C (renderTMAA + 0x95C).
 ```
 
 #### 20.7
 `constexpr size_t TmaaParm_ColorCopyOut = 365;`
 
 ```text
-renderTMAA's parameter object (x26 at TMAA_RenderTMAA_AfterDraw): byte flag, 1 = frame continues from the color copy
-MRT (changeHDRBuff(pixel object 15), no sharpening), 0 = sharpening pass reads hdr[parity]
+renderTMAA's parameter object (DrPixlPostParm, x20 at TMAA_RenderTMAA_AfterDraw): byte flag, 1 = frame continues from
+the color copy MRT (changeHDRBuff(pixel object 15), no sharpening), 0 = sharpening pass reads hdr[parity]. Its fields
+are 4 bytes later than XC2's (gBlmParm values +328.., flags +368/+369).
+```
+
+#### 20.107
+`constexpr int TmaaParm_Reg = 20;`
+
+```text
+the register holding the parameter object at TMAA_RenderTMAA_AfterDraw
 ```
 
 #### 20.8
 `constexpr uintptr_t PixlMan_GetPixlObj          = 0x7869F8;`
 
 ```text
-ml::DrPixlMan
+ml::DrPixlMan (old: getPixlObj 0x7DBD80, getDepthObj 0x7DBDC0, getResponsiveAAMask 0x7E1DC0, getDeactivePixlObj
+0x7EA5E0, changeHDRBuff 0x7E7810; each whole function equal in the target)
 ```
 
 #### 20.9
@@ -5892,31 +6164,32 @@ ml::DrPixlMan
 `constexpr uintptr_t ViewWork_Begin_TmaaOnCheck = 0x7E4580;`
 
 ```text
-ml::DrCalcViewWork::begin(int): `tbz w0, #0` right after `bl DrPixlPostParm::getTMAAOn`. w0 = 0 takes the game's
-own TMAA-off path: jitter zeroed (view + 0xAC0 / +0xAE0) and not added to the projection
-REF: 00 91 40 F9 3F 9F FE 97 00 02 00 36 68 82 43 F9, hook at REF+8
+ml::DrCalcViewWork::begin(int) (old 0x73AAB0, whole function equal): `tbz w0, #0` right after `bl DrPixlPostParm::
+getTMAAOn` (old 0x73B2C0 = begin + 0x810). w0 = 0 takes the game's own TMAA-off path: jitter zeroed and not added to
+the projection.
 ```
 
 #### 20.15
 `constexpr uintptr_t PostParm_GetTMAASharpness = 0x7A1A08;`
 
 ```text
-ml::DrPixlPostParm::getTMAASharpness(unsigned int)
-REF: 08 60 5C B9 89 4A 33 8B 2A B1 04 91, function starts at REF-0x18
+ml::DrPixlPostParm::getTMAASharpness(unsigned int) (old 0x800470, whole function equal)
 ```
 
 #### 20.16
 `constexpr uintptr_t GrlibContextPtr = 0x15E9290;`
 
 ```text
-grlib: pointer to the graphics context; context + 0x1070 = NVNcommandBuffer* being recorded
+grlib: pointer to the graphics context (drawIndex: adrp/ldr GOT 0xB93760 -> 0x12D2F08); context + 0x1070 =
+NVNcommandBuffer* being recorded (mov w8, #0x1070 in drawIndex)
 ```
 
 #### 20.17
 `constexpr uintptr_t TmaaParity = 0x15E95A4;`
 
 ```text
-int toggled every frame: which of TMAA's 2 history targets is written this frame
+int toggled every frame: which of TMAA's 2 history targets is written this frame (renderTMAA: GOT 0xB93D18 ->
+0x12D321C, ldrsw x8, [x26]; hdr at this + 0x20 + 8 * parity)
 ```
 
 #### 20.18
@@ -6021,7 +6294,8 @@ DrPixlPostObjTMAA layout (this)
 `constexpr size_t DrMan_PixlMan  = 0x78;`
 
 ```text
-ml::DrMan offsets used by renderTMAA
+ml::DrMan offsets used by renderTMAA (XCDE's DrMan is larger than XC2's: view index +14424 (XC2 +7320), the post
+parameters per view +416 (+288))
 ```
 
 #### 20.33
@@ -6035,7 +6309,8 @@ ml::DrPixlMan*
 `constexpr size_t DrMan_ViewObj  = 0x580;`
 
 ```text
--> +0x10: camera/view data (jitter at +0xAC0, near/far at +0x4C8/+0x4CC)
+-> +0x10: camera/view data (jitter at +0xAC0, near/far at +0x4C8/+0x4CC; the same as XC2). XC2: DrMan + 0x580.
+renderTMAA: ldr x9, [x8, #2376]; ldr x9, [x9, #16]
 ```
 
 #### 20.35
@@ -6077,274 +6352,206 @@ depth object + 0x128: CGLibTextureBuffer*
 `constexpr uintptr_t DrMan_BeginSetup = 0x71B7E4;`
 
 ```text
-ml::DrMan::beginSetup(): picks this frame's render sizes (dynamic resolution) in DrMan + 0x5B8:
-  +0x18/+0x1C main size (G-buffer .. TMAA, setMainViewPort), +0x20/+0x24 final size (post-processing viewport),
-  +0x28/+0x2C base size (main render target = display), +0x30 main width * height. The game keeps final = main.
-REF: 01 61 00 91 02 71 00 91 (add x1,x8,#0x18; add x2,x8,#0x1c) at function + 0xAC0
+ml::DrMan::beginSetup() (old 0x75CD70, whole function equal): picks this frame's render sizes (dynamic resolution) in
+DrMan + 0x980 (XC2 + 0x5B8): +0x18/+0x1C main size (G-buffer .. TMAA), +0x20/+0x24 final size (post-processing
+viewport), +0x28/+0x2C base size (main render target = display), +0x30 main width * height.
+REF: ldr x8, [x19, #2432]; add x1, x8, #0x18; add x2, x8, #0x1c before calcReductionBuffer
 ```
 
 #### 20.41
 `constexpr uintptr_t DrMan_SizesInit = 0x71A55C;`
 
 ```text
-DrMan's initialization sets main = final = base = the display size (1920x1080 with output_1080p), before the pixel
-objects (DrPixlMan) make their buffers from main; here base was just stored (+0x2C), the next is the store of +0x34.
-REF: 68 DE 42 F9 09 1D 40 B9 09 2D 00 B9 68 DE 42 F9 1F 35 00 B9 (ldr x8,[x19,#1464]; ldr w9,[x8,#28]; str w9,[x8,#44];
-     ldr x8,[x19,#1464]; str wzr,[x8,#52]) at DrMan_SizesInit - 0xC
+DrMan's constructor (ml::DrMan::DrMan(Scn*), old 0x75B3C0 + 0x3CC) sets main = final = base = the display size, before
+the pixel objects (DrPixlMan) make their buffers from main; here base was just stored (+0x2C), the next is the store
+of +0x34. REF: F9 44 C2 68 B9 40 1D 09 B9 00 2D 09 F9 44 C2 68 B9 00 35 1F (ldr x8,[x19,#2432]; ldr w9,[x8,#28];
+str w9,[x8,#44]; ldr x8,[x19,#2432]; str wzr,[x8,#52]) at DrMan_SizesInit - 0xC (target 0x62E75C)
 ```
 
 #### 20.42
 `constexpr uintptr_t DrCalcGpuCost_Update = 0x7E3404;`
 
 ```text
-Dynamic resolution. ml::DrCalcGpuCost::update(const DrPixlPostParm*) (DrMan + 0x5C8 is its DrCalcGpuCost): level
-+52 (0 = largest .. 5 = smallest) follows the GPU time; the scale it then picks for this level, +32 (x) / +36 (y) of
-the base size, is what ml::DrPixlPostParm::isReductionBuffer turns into the main size (rounded up to 8 pixels).
-Ranges: +16/+20 largest x/y, +24/+28 smallest x/y (handheld: times DrPixlPostParm +4044/+4048). Byte +0: the
-dynamic scale is used at all.
-REF: 5F 69 01 31 4C 04 00 54 (cmn w10, #0x5a; b.gt) at function + 0x50; called from DrMan::beginSetup + 0x114
+Dynamic resolution. ml::DrCalcGpuCost::update(const DrPixlPostParm*) (old 0x73A6A0, whole function equal; XCDE adds a
+docked check, DrMan + 14256): level +52 (0 = largest .. 5 = smallest) follows the GPU time (getCost, s0 at +0x18); the
+scale it then picks for this level, +32 (x) / +36 (y) of the base size. Ranges: +16/+20 largest x/y, +24/+28 smallest
+x/y (handheld: times DrPixlPostParm +4268). Byte +0: the dynamic scale is used at all.
 ```
 
 #### 20.43
 `constexpr uintptr_t DrMan_Get = 0x71A1B0;`
 
 ```text
-ml::DrMan::get(): the DrMan instance (REF: 88 23 00 F0 08 FD 45 F9 00 01 40 F9); DrMan + 7264 (int): docked (non-zero) or handheld
+ml::DrMan::get() (old 0x75B330): the DrMan instance; DrMan + 14256 (int): docked (non-zero) or handheld (beginSetup:
+DevPerf::getOperationMode, cset ne, str w9, [x19, #14256]; XC2 + 7264)
 ```
 
 #### 20.44
 `constexpr uintptr_t Display_Width = 0x700640, Display_Height = 0x700644;`
 
 ```text
-1280x720 hardcoded for the display (output_1080p): grlib::CGLibDisplay::setup (color/depth buffers, resize),
-grlib::context::CGLibSystemContext::setup (default viewport floats), vi layer setup ({w, h} before nn::vi::Initialize)
-REF: 15 A0 80 52 16 5A 80 52 (mov w21,#1280; mov w22,#720)
+1280x720 hardcoded for the display (output_1080p): grlib::CGLibDisplay::setup (old 0x727B70 + 0x118, color/depth
+buffers, resize). REF: 15 A0 80 52 16 5A 80 52 (mov w21,#1280; mov w22,#720)
 ```
 
 #### 20.45
 `constexpr uintptr_t Viewport_Width = 0x6FFE28, Viewport_Height = 0x6FFE30;`
 
 ```text
-REF: 08 94 A8 52 88 3A 26 B9 (mov w8,#1280.0; str w8,[x20,#0x2638]), 720.0 at REF+8
+grlib::context::CGLibSystemContext::setup (old 0x726D70) loads the default viewport {0, 0, 1280.0, 720.0} as one q
+register from rodata (0x9D1F60 in the target) and stores it at context + 9800 (str q0, [x20, x8] at 0x611CF4).
+1080p: an inline hook on the next instruction (movi v0.2d, #0) writes the size floats at + 9808 / 9812.
+```
+
+#### 20.108
+`constexpr size_t Viewport_Ctx_Size = 9808;`
+
+```text
+context + 9800 = {x, y, w, h} floats; + 9808 = w, h
 ```
 
 #### 20.46
 `constexpr uintptr_t Screen_Width = 0x6E3FC8, Screen_Height = 0x6E3FD0;`
 
 ```text
-the engine's screen size getters (return 1280 / 720; called through a function table at main + 0xB76588 / 0xB76590)
-REF: 00 A0 80 52 C0 03 5F D6 00 5A 80 52 C0 03 5F D6 (mov w0,#1280; ret; mov w0,#720; ret)
-```
-
-#### 20.47
-`constexpr uintptr_t Screen_WidthSlot = 0xB76588, Screen_HeightSlot = 0xB76590;`
-
-```text
-the virtual table entries that point to them (through the thunks main + 0x6AAA54 / 0x6AAA58), slots 6 and 7
+the engine's screen size getters (return 1280 / 720), reached from ml::DevGraphNx::getRootWidthSys / getRootHeightSys
+(thunks, old 0x693700 / 0x693710). REF: 00 A0 80 52 C0 03 5F D6 (mov w0,#1280; ret) / 00 5A 80 52 C0 03 5F D6
 ```
 
 #### 20.48
 `constexpr uintptr_t PixlMem_RootWidthCall = 0x791A34, PixlMem_RootHeightCall = 0x791A3C;`
 
 ```text
-ml::DrPixlMemMan::setupMemBuff (1.0.0 symbols; 3.0.1 main + 0x7919FC) sizes the render buffer layout (DrPixlMan's
-fixed offsets) from ml::DevGraph::getRootWidth / getRootHeight (0x6A2EDC / 0x6A2EFC, through the vtable to the
-getters above). Its two calls, replaced at 1080p by the 3D size cap (1288x728) so the buffers hold the largest 3D frame.
-REF: 2A 45 FC 97 F8 03 00 2A 30 45 FC 97 (bl 0x6a2edc; mov w24, w0; bl 0x6a2efc)
+ml::DrPixlMemMan::setupMemBuff(int w, int h, int) (old 0x7EBAF0) sizes the render buffer layout from its callers'
+ml::DevGraph::getRootWidth / getRootHeight calls: the constructor (old 0x7EB654 / 0x7EB65C) and
+setupMainScreenMemBuff (old 0x7EB6D0 / 0x7EB6D8). All four are replaced at 1080p by the 3D size cap (1288x728).
 ```
 
-#### 20.49
-`constexpr uintptr_t Ptl_SetDrInfo = 0x85AF70;`
+#### 20.110
+`constexpr uintptr_t PixlMem_RootWidthCalls[] = {0x6A1E34, 0x6A1EB0}, PixlMem_RootHeightCalls[] = {0x6A1E3C, 0x6A1EB8};`
 
 ```text
-ptlib::renderer::RenderManager::setDrInfo(const DrDrawWorkInfoEF*) (1.0.0 0x938EB4): stores the draw info at
-RenderGrObj + 600; ptlib reads its screen size there (+0x550 w, +0x554 h; +0x558 / +0x55C a second pair, u32).
-REF: 08 04 40 F9 48 00 00 B4 01 2D 01 F9 C0 03 5F D6
-```
-
-#### 20.50
-`constexpr uintptr_t Effect_MainLoop = 0x84073C;`
-
-```text
-effect::SystemManager::MainLoop(const DrDrawWorkInfoEF*) (1.0.0 0x9197AC): the effects' frame
-REF: F5 0F 1D F8 F4 4F 01 A9 FD 7B 02 A9 FD 83 00 91 F4 03 01 AA 88 62 45 B9
+target: constructor 0x6A1DD0 + 0x64 / + 0x6C, setupMainScreenMemBuff 0x6A1EA0 + 0x10 / + 0x18 (bl getRootWidth / Height)
 ```
 
 #### 20.51
 `constexpr uintptr_t MotionBlur2_Render = 0x7F1F08;`
 
 ```text
-ptlib screen-space orthographic projection (pixels, centred): m00 = k / (info+0x558 / 2), m11 = k / (info+0x55C / 2).
-At 1080p the draw info holds 1920x1080 while the effects lay out in the game's 1280x720 (+ the 1288x728 buffers):
-screen-fitted effects (the event haze) shrank to a centred 2/3 box. Replaced at 1080p by constants 1280 / 720.
-REF 0x862AC0: A0 5A 45 BD 00 D8 21 7E (ldr s0,[x21,#1368]; ucvtf s0,s0)
-REF 0x862AD8: A2 5E 45 BD 80 02 02 91 42 D8 21 7E (ldr s2,[x21,#1372]; add x0,x20,#0x80; ucvtf s2,s2)
-ml::DrPixlPostObjMotionBlur2::render() (1.0.0 0x8BBFE4): calcBlurWork, calcVelocityBlur, tiles, mask, renderCalcBlur, lastRender
-REF: F3 0F 1E F8 FD 7B 01 A9 FD 43 00 91 F3 03 00 AA E0 03 1F 2A
-```
-
-#### 20.52
-`constexpr uintptr_t LayerShd_LoadW = 0x8391F4, LayerShd_CvtW = 0x8391F8, LayerShd_LoadH = 0x839200, LayerSh...`
-
-```text
-layer::LayerShdManager::beginShader(const IDrDrawWorkInfo*) (1.0.0 0x910220; 3.0.1 0x83919C): the layer system's screen from
-the draw info (+0x550 w, +0x554 h as u32): size, 1/size and the scale against its 1280x720 reference (+1372 / +1376 =
-size / 1280x720 = 1.5 at 1080p). Screen-copy layers then sample 1.5x (tiled frame at camera cuts). 1080p: 1280 / 720.
-REF 0x8391F4: 80 52 45 BD 02 D8 21 7E (ldr s0,[x20,#1360]; ucvtf s2,s0); 0x839200: 80 56 45 BD; 0x83920C: 03 D8 21 7E
-```
-
-#### 20.53
-`constexpr uintptr_t PtlBlur_Step = 0x85C6B4, PtlBlur_AdrpW = 0x85C6BC, PtlBlur_LoadW = 0x85C6C4, PtlBlur_Ad...`
-
-```text
-ptlib screen blur effect (fn around 0x85C4A0; draws through 0x85A5AC, draw site 0x85A758): a copy of the screen redrawn
-full screen + 5 blur passes. Quad rects are in ptlib screen units (draw info +1360/+1364 = 1920x1080 at 1080p), but
-the copy's UV scale = s11 / 1280.0, s9 / 720.0 (rodata 0x9B5790/0x9B5794) and the step offsets 128/72 units (0.25 *
-param) -> at 1080p uv x1.5 = the tiled frame at camera cuts (row probe: first tiled draw = 0x85A758 into main color).
-REF 0x85C6B4: 00 10 2A 1E (fmov s0,#0.25); 0x85C6BC: C8 0A 00 B0 (adrp x8); 0x85C6C4: 00 91 47 BD (ldr s0,[x8,#1936]);
-    0x85C6C8: C8 0A 00 B0; 0x85C6D8: 00 95 47 BD (ldr s0,[x8,#1940]); 0x85C6B8: 40 09 20 1E (fmul s0,s10,s0)
-HW (d48 log): s11, s9 = 640, 360 = the effect centre in 1280x720 units (UV centre = s11/1280) -> also x1.5 (inline hook).
-```
-
-#### 20.54
-`constexpr uintptr_t PtlBlur_CopyRectA = 0x85C5EC, PtlBlur_CopyRectB = 0x85C664;`
-
-```text
-p211 (user 2026-10-14: zoomed frames at 1080p, 2718-2731 of Crossroads): ptlib's ortho projection is patched to
-1280x720 units (PtlOrtho_*), so the quads ARE in 1280 units; only the two full-screen copy quads use the draw info's
-size (+1360/+1364 = 1920x1080) -> 1.5x oversize copy = the tiling. Fix: those two rects 1280x720, the effect's own
-constants untouched (the old x1.5 step / 1920 divisors / centre made the zoom quads 1.5x too big = zoom).
-REF 0x85C5EC: 20 50 45 BD (ldr s0,[x1,#1360]); 0x85C5F0: 21 54 45 BD; 0x85C5F4: 00 D8 21 7E (ucvtf s0,s0);
-    0x85C5F8: 21 D8 21 7E; the same 4 at 0x85C664..0x85C670
-```
-
-#### 20.55
-`constexpr uintptr_t GlibPxl_Size = 0x6F4F74;`
-
-```text
-grlib's GPU memory (GLIBTOP, main + 0x705C20) is the sum of fixed pool sizes set up at main + 0x6F4F0C; GLIBPXL
-(textures and render targets) is `movz x9, #0x16A0, lsl #48` = 362 MB, the same for any resolution.
-REF: 29 01 40 B9 E9 3B 00 B9 09 D4 E2 D2 09 50 A0 F2 (ldr w9,[x9]; str w9,[sp,#56]; movz x9,#0x16a0,lsl#48; movk ...)
+ml::DrPixlPostObjMotionBlur2::render() (old 0x8158A0, whole function equal)
 ```
 
 #### 20.56
 `constexpr uintptr_t Heap_Allocate = 0x6E927C;`
 
 ```text
-mm heap allocation (heap.cpp, TLSF): (const int* heap handle, size, alignment, flag, const char* name, int) -> pointer,
-0 when the heap has no room. REF: called from main + 0x6EA000 (GPU pool allocation main + 0x6E9F44)
+mm heap allocation (debug log of failures): not ported (mtl::MemManager::allocate and allocate_tail match the same
+target function, ambiguous)
 ```
 
 #### 20.57
 `constexpr uintptr_t MemManager_GetMemoryInfo = 0x6EA540;`
 
 ```text
-mtl::MemManager::getMemoryInfo(const ALLOC_HANDLE*, MemoryInfo*) -> bool (1.0.0 0x7824F8, matched by code): the heap's
-allocator fills the MemoryInfo (layout not known: logged raw), +48 = a pointer the manager adds
-REF: FF 03 01 D1 F6 57 01 A9 F4 4F 02 A9 FD 7B 03 A9 FD C3 00 91
+mtl::MemManager::getMemoryInfo(const ALLOC_HANDLE*, MemoryInfo*) -> bool (old 0x6F8AF0): the heap's allocator fills the
+MemoryInfo (layout not known: logged raw)
 ```
 
 #### 20.58
 `constexpr uintptr_t NnMain = 0x64179C;`
 
 ```text
-The game's start-up (nninitStartup, main + 0x6416DC): heap = (available - used) & ~2 MB, of which all but 100 MB go to
-its allocator (malloc, nn::init::InitializeAllocator). nnMain runs after it, before the game creates anything. The
-module's big buffers come from that allocator (main's exports).
+nnMain (old 0x65C120, whole function equal). The module's big buffers come from the game's C heap (aligned_alloc).
 ```
 
 #### 20.59
 `constexpr uintptr_t PresentInterval = 0xB75C40, PresentIntervalApplied = 0xB75C44;`
 
 ```text
----- frame rate (from the FPSLocker-Warehouse patch for this build, 4F5C96E2D97F45AC.yaml; fps.cpp)
-Present interval: the game's (main init sets 2 through 0x6A4078) and the last one it applied
+Present interval: the game's (DevGraph::setVSync stores it, old 0x683DF0; 2 = 30 FPS) and the previous one
+(target: setVSync at 0x5B7110 -> GOT 0xB92EA0 / 0xB92EA8)
 ```
 
 #### 20.60
 `constexpr uintptr_t NvnBootstrapLoaderSlot = 0xB83030;`
 
 ```text
-main's import slot of nvnBootstrapLoader (R_AARCH64_JUMP_SLOT, the only nvn import of main; x2/new/got.pkl). SaltyNX
-replaces this slot, not the function: calls through it reach SaltyNX's NVN wrappers first.
+main's import slot of nvnBootstrapLoader (R_AARCH64_JUMP_SLOT, the only nvn import of main; target got.pkl).
+SaltyNX replaces this slot, not the function: calls through it reach SaltyNX's NVN wrappers first.
 ```
 
 #### 20.61
 `constexpr uintptr_t FrameStep = 0x7009E4;`
 
 ```text
-The frame step: `mov w8, #0x21a0` right after the frame's update call; the game's time step lives in two objects
-(pointer variables): [SpeedObjA] + 0x78 (2 floats), [SpeedObjB] + 0x80
+XC2's frame step hook: not needed in XCDE (native variable step, see NativeVariableStep). SpeedObjB = the
+layer::LayerManager instance variable (target 0xBA1240, GOT 0xB8A278), + 0x70 = its frame step (old ctor: 30.0, 1/30
+at + 108 / + 112; XC2 + 124 / + 128)
 ```
 
 #### 20.62
 `constexpr uintptr_t EffectSpeedStore = 0x177950;`
 
 ```text
-Effects: `str w8, [x27, #856]` stores the layer speed (1.0) per frame; [x20 + 4] is the frame's step
+XC2 frame rate / cutscene item: not ported to XCDE yet (0)
 ```
 
 #### 20.63
 `constexpr uintptr_t QteFactor = 0x1D0C4;`
 
 ```text
-QTE rings: `fmul s8, s0, s1` (speed * 30, and the menu multiplies by the frame time again) -> fmov s8, #1.0
+XC2 frame rate / cutscene item: not ported to XCDE yet (0)
 ```
 
 #### 20.64
 `constexpr uintptr_t MenuWaitStoreA = 0x46E1D8, MenuWaitStoreB = 0x46E104;`
 
 ```text
-GfMenuObjQuestLog sequence waits (frames): `str w8, [x19, #948]` / `str w8, [x19, #644]` of the wait length
+XC2 frame rate / cutscene item: not ported to XCDE yet (0)
 ```
 
 #### 20.65
 `constexpr uintptr_t WindStepMul = 0x748660;`
 
 ```text
-Wind: `fmul s6, s14, s6` with s6 = the 30 FPS step constant
+XC2 frame rate / cutscene item: not ported to XCDE yet (0)
 ```
 
 #### 20.66
 `constexpr uintptr_t CameraStickRotate = 0x1D1328;`
 
 ```text
-gf::PlayerCamera::updatePadControl (1.0.0 0x1DC6E8): stick yaw delta s8 = curve * speed table [this+0x52DC + 20*level],
-pitch delta s9 = curve * [this+0x52E0 + ...], then yaw/pitch += them once per frame (a per-frame amount: 2x at 60 FPS).
-Hook on the instruction after both fmuls: REF 1d1324 fmul s9,s9,s0 (1e200929); 1d1328 ldr s0,[x19,#184] (bd40ba60)
+XC2 frame rate / cutscene item: not ported to XCDE yet (0)
 ```
 
 #### 20.67
 `constexpr uintptr_t DrBudgetUse = 0x6AAACC, DrObject = 0xECDEB8;`
 
 ```text
-Dynamic resolution: `fmul s1, s8, s9` right after s0 = [DrObject]->vfunc(208) (frame time budget per vsync; s0 is
-then multiplied by the present interval)
+Dynamic resolution budget: ml::DevGraphNx::getCostSys (old 0x693720, whole function equal) s0 = [DevGraph]->vfunc(208)
+joins at old 0x693794 (target 0x5BCAE4: ldr s1, [x20]), then x present interval. DevGraph instance variable 0xBB1E50
 ```
 
 #### 20.68
 `constexpr uintptr_t DrMeasured = 0x6AAA80;`
 
 ```text
-the game's measured frame GPU time (ns, low 32 bits) returned by 0x6F511C ([[gfx+20520]+9432], a GPU timer object):
-REF 6aaa78 bl 0x6f511c; 6aaa7c mov w9,#0x10620000; 6aaa80 and x8,x0,#0xffffffff (92407c08) <- hook here, X0 = it
+the game's measured frame GPU time (low 32 bits of grlib::CGLibManager::getGpuTimeStamp, X0) at getCostSys + 0x20
+(and x8, x0, #0xffffffff; target 0x5BCA90)
 ```
 
 #### 20.69
 `constexpr uintptr_t EventManagerInstance = 0xB94CE0;`
 
 ```text
-Cutscenes: mm::mtl::PtrSingleton<event::Manager>::sys()::s_instance (1.0.0: 0x11CDBF0); event::Manager + 24 bit 0
-is set by event::Manager::play (main + 0x1486C0) and cleared by update / clearAlways when the event's sequence ends:
-every cutscene of the event system (motion capture ones included)
+XC2 frame rate / cutscene item: not ported to XCDE yet (0)
 ```
 
 #### 20.70
 `constexpr uintptr_t EventFrameMan_Got = 0xB84690;`
 
 ```text
-event::FrameManager (1.0.0 getFrame 0xA7618 = ldr s0,[x0,#304]; 3.0.1 0xC4BC8 = ldr s0,[x0,#344]): the event's own timeline
-frame (float, 30 per second, keeps time through hitches). Instance = *(main + 0xB84690) (GOT, used at 0x658A18).
+XC2 frame rate / cutscene item: not ported to XCDE yet (0)
 ```
 
 #### 20.71
@@ -6358,7 +6565,7 @@ bit 0: an event plays
 `constexpr uintptr_t Main_AlignedAlloc = 0x8AD8F8;`
 
 ```text
-aligned_alloc(alignment, size)
+aligned_alloc(alignment, size) (old 0xB2B4B0: mov x2, x0 = the alignment)
 ```
 
 #### 20.73
@@ -6386,114 +6593,112 @@ realloc(p, size)
 `constexpr uintptr_t Main_CHeapAllocator = 0x15EC5F0;`
 
 ```text
-the C heap: nn::mem::StandardAllocator object malloc/free use (InitializeAllocator 0x8AD74C: Initialize(main+0x15EC5F0, ...))
+the C heap: nn::mem::StandardAllocator object malloc/free use (malloc: adrp/add 0x12F7298)
 ```
 
 #### 20.77
 `struct GlibPool { const char* name; uintptr_t got; };`
 
 ```text
-GOT slots holding the address of each grlib GPU pool's heap handle (int), set by main + 0x705C20
+GOT slots holding the address of each grlib GPU pool's heap handle (int), set after each pool's name string
+(GLIBTOP .. GLIBSHD, rodata 0x9C6988..) in the target's pool setup at 0x617E40
 ```
 
 #### 20.78
 `constexpr uintptr_t ViLayer_Size = 0x708CF8, ViLayer_SizeLow = 0x708D00;`
 
 ```text
-REF: 08 5A C0 D2 F3 03 00 AA 08 A0 80 F2 (mov x8,#720<<32; mov x19,x0; movk x8,#1280)
+The vi layer size: the target inlines grlib::CGLibDeviceVI::init (old 0x707040: ldr d0 = {1280, 720} from rodata;
+str d0, [x0, #24]) into a larger object: 0x61ADC4 adrp x8 / 0x61ADC8 ldr d0, [x8, #3824] (rodata 0x9CFEF0 = 1280, 720)
+/ 0x61ADD0 str d0, [x19, #20504]. 1080p replaces these three.
+```
+
+#### 20.109
+`constexpr uint32_t ViLayer_Inst[3] = {0xD2C08708, 0xF280F008, 0xF9280E68};`
+
+```text
+movz x8, #1080, lsl #32; movk x8, #1920; str x8, [x19, #20504] (d0 is not read before the next call)
 ```
 
 #### 20.79
 `constexpr uintptr_t RenderSyncLimit = 0x6AB16C;`
 
 ```text
-The game's frame limiter (ml::DevGraphNx::renderSyncSys, 1.0.0 0x722A04 / 3.0.1 0x6AAFD8, render thread after starting
-the swap thread): spins until the frame's time since its begin clock (s8) passes s0 = vsyncSec (DrObject vfunc 208,
-getVSyncSecSys = 1/60) x present interval (0: x2) x 0.997 -> at most 60 FPS at interval 1. Hook at the compare:
-REF: 00 28 20 1E 00 08 2A 1E 00 20 28 1E 25 F8 FF 54 (fadd s0,s0,s0; fmul s0,s0,s10; fcmp s0,s8; b.pl) at REF+8
+The game's frame limiter (ml::DevGraphNx::renderSyncSys, old 0x693C90, whole function equal): spins until the frame's
+time since its begin clock (s8) passes the limit = vsyncSec (vfunc 208) x present interval (0: x2) x 0.997.
+XCDE keeps the limit in s1 (fmul s1, s0, s11; fcmp s1, s8 at old 0x693E10 = + 0x180). Hook at the compare.
+```
+
+#### 20.111
+`constexpr int RenderSyncLimit_Reg = 1;`
+
+```text
+the limit register at the compare (s1)
 ```
 
 #### 20.80
 `constexpr uintptr_t WorkCpuSyncPolled = 0x6DF448;`
 
 ```text
-ml::WorkCpu::sync(int, WKCPU_SYNC mode, CPUID) (0x6DF19C; 1.0.0 0x7723D0): the main thread waiting for the worker CPU
-threads' jobs: polls every CPU's queue (mutex lock/unlock each), then mode 1 sleeps 1 ms, mode 2 30 ms, mode 0 (what
-every caller passes) loops at once - a busy wait. `cmp w28, #1` after the poll (w28 = mode). REF: 9F 07 00 71
+ml::WorkCpu::sync: XC2's busy wait is already a YieldThread loop in XCDE (old 0x6E8B64): not hooked (0)
 ```
 
 #### 20.81
 `constexpr uintptr_t WorkRoot_SetThreadRender = 0x6F23F0;`
 
 ```text
-Threaded rendering (ml::WorkRootState, 1.0.0 runSingle 0x78D838 / 3.0.1 0x6F2E1C). isThreadRender (byte via GOT
-0xB8D3E8) true: beginRender BEFORE the update (the render thread draws the previous tick while the next one updates,
-banks swapped at endFrame); false: the update, swapBank at endUpdate, then beginRender + endRender (the tick drawn after
-its own update, nothing in parallel). WorkRootState::setThreadRender(bool) writes it (+ the requested copy, GOT
-0xB8D3E0). REF: C8 24 00 F0 08 F1 41 F9 09 00 00 12 09 01 00 39
+ml::WorkRootState::setThreadRender(bool) (old 0x7056E0)
 ```
 
 #### 20.82
 `constexpr uintptr_t RunSingle_ThreadRenderRead = 0x6F2E84;`
 
 ```text
-runSingle reads the flag for this frame: `ldrb w8, [x23]` (x23 = the flag's address). REF at 0x6F2E7C:
-D7 24 00 F0 F7 F6 41 F9 E8 02 40 39 48 00 00 34 (adrp; ldr x23,[x23,#1000]; ldrb w8,[x23]; cbz) -> hook at REF+8
+cutscene serial render (XC2): not ported (0)
 ```
 
 #### 20.83
 `constexpr uintptr_t RunSingle_BeginUpdateCall = 0x6F2E90;`
 
 ```text
-runSingle's `bl beginUpdate` (0x6E1BA4), after the threaded path kicked the render thread (beginRender 0x6E1CA0 at
-0x6F2E8C): x23 = &isThreadRender still
+cutscene serial render (XC2): not ported (0)
 ```
 
 #### 20.84
 `constexpr uintptr_t DrMan_End = 0x71CD6C;`
 
 ```text
-ml::DrMan::end (ScnRenderDrSys applyEnd, via the thunk 0x709BE4): the render thread has recorded the whole 3D frame
+ml::DrMan::end (old 0x75EA40): used only by the frame rate unlock: not ported (0)
 ```
 
 #### 20.85
 `constexpr uintptr_t FogMan_CalcTbl_SkipTest = 0x7358FC, PostMan_Render_VolumeTest = 0x78FA54;`
 
 ```text
-fog (fsr.cpp fog_off): ml::DrFogMan::calcTbl (1.0.0 7e71cc, 3.0.1 0x7357E8) `ldrb w11, [x11, x12]` (x12 = 7565, the
-DrMan fog skip byte; 1.0.0 7537) then `cbz w11` at 0x7358FC (REF at 0x7358F8: 6B 69 6C 38 4B 03 00 34);
-ml::DrPixlPostMan::render (1.0.0 8458e0, 3.0.1 0x78F80C) `ldrb w8, [x19, #250]` then `tbnz w8, #0` at 0x78FA54 (REF at
-0x78FA50: 68 EA 43 39 88 00 00 37)
-(volume on: DrPixlPostObjVolume temporal / non-temporal + calculateVolume; off: the composite without it)
+fog / volume debug switches: not ported (0)
 ```
 
 #### 20.86
 `constexpr uintptr_t CloudObjMan_AlphaRender = 0x70CEBC, ParticleManager_Draw = 0x858994;`
 
 ```text
-cloud::CloudObjMan::alphaRender(IDrDrawWorkInfo const*) (1.0.0 7b94b0; from CloudMan::alphaRender 0x70A860, the draw
-callback): the Cloud Sea / cloud planes. ptlib::ParticleManager::draw(DrDrawWorkInfoEF const*, int, bool) (1.0.0 935b8c)
+cloud::CloudObjMan::alphaRender(IDrDrawWorkInfo const*) (old 0x7494A0): debug switch. XCDE has no ptlib (its effects
+are xefb::): ParticleManager_Draw 0
 ```
 
 #### 20.87
 `constexpr uintptr_t MenuFade_DispLoading = 0x407D54;`
 
 ```text
-gf::GfMenuObjFade::dispLoading(bool on, u16 id) (1.0.0 466574; 3.0.1 via GfMenuFade::setLoading 0x35024C's tail b):
-the "Loading..." icon on / off (event SeqManager::start_loading, UIManager, setLoading)
+loading icon (XC2 GfMenuObjFade::dispLoading): not ported (0)
 ```
 
 #### 20.88
 `constexpr uintptr_t WorkCpu_BeginUpdate = 0x6E1BA4;`
 
 ```text
-Frame structure (2D-only tick research, frameprobe.cpp). Found by name in 1.0.0 and matched in 3.0.1 by masked code
-(fsrbuild/map_old.py; the 1.0.0 address in brackets). Main thread: ml::WorkCpu::beginFrame -> beginUpdate ->
-updateWork (game update) -> endUpdate -> beginRender / endRender (hand-over to the render thread) -> tailWork -> endFrame.
-Render thread (ml::WorkCpu::thRender): WorkRootState::renderWork -> DevGraph::renderBegin -> views -> ml::Scn::draw ->
-ScnRenderDrSys applyUpdate(i) = DrMan::apply(i) (CPU: lights, models, callbacks' apply) / applyRender(i) =
-DrMan::render(i) -> renderView(i) (3D + post, then the draw callbacks' finalRender = the 2D layer) -> DevGraph::renderEnd.
-REF: first words (little-endian) of each function in 3.0.1
+Frame structure (debug frameprobe). Found by name in the old build and matched by masked code. The frame probe stays
+off until the draw callbacks' loop (DrMan_FinalLoop) is ported.
 ```
 
 #### 20.89
@@ -6563,9 +6768,7 @@ REF: first words (little-endian) of each function in 3.0.1
 `constexpr uintptr_t DrMan_FinalLoop = 0x71DAEC, DrMan_FinalLoopEnd = 0x71DB30;`
 
 ```text
-DrMan::renderView: the draw callbacks' finalRender loop (DrMan + 1624 count, DrMan + 0x5D8 array of IDrDrawCallback*,
-vtable +72 = finalRender(IDrDrawWorkInfo*), work info = DrMan + view(DrMan + 7320) * 0x580 + 0x660)
-REF: 68 5A 46 B9 1F 05 00 71 EB 01 00 54 (ldr w8,[x19,#1624]; cmp w8,#1; b.lt) .. loop end REF: 60 3E 40 F9 (ldr x0,[x19,#120])
+DrMan::renderView's draw callback loop: not ported (0); the XC2 field offsets below are not valid for XCDE
 ```
 
 #### 20.99
@@ -6576,77 +6779,295 @@ IDrDrawCallback vtable (1.0.0 layer::LayerManager): +16 begin, +24 end, +32 appl
 +56 lastRender, +64 blurRender, +72 finalRender
 ```
 
+#### 20.113
+`constexpr uintptr_t MainTextSize = 0x8B7F58;`
+
+```text
+main's .text size (call site ranges)
+```
+
+#### 20.114
+`struct CodeWord { uintptr_t offset; uint32_t word; };`
+
+```text
+instruction words the module expects at its patch / hook sites in the target build (7E1DF8E08D60544B), read before
+anything is patched
+```
+
+#### 20.115
+`constexpr bool NativeVariableStep = true;   // Reference 20.115`
+
+```text
+fw::Applet::wkUpdate (old 0x1F7C0): dt = ml::WorkCpu::getAllCostSec() (the whole frame's measured time, WorkCpu +8244
+written in endFrame after renderSync) clamped to 2 x base (1/30), unless the fixed-delta flag (+516 bit 2, off by
+default) is set. UpdateInfo at applet + 0x210: + 0x220 dt, + 0x224 dt / base.
+```
+
+#### 20.116
+`constexpr uintptr_t CsEvent_OnEnter = 0x532D80, CsEvent_OnLeave = 0x532ED0, ScriptEvent_OnEnter = 0x547540, ScriptEvent_OnLeave = 0x5478B0;   // Reference 20.116`
+
+```text
+game::SeqCsEvent::onEnter / onLeave (old 0x5D5D20 / 0x5D5E70), game::SeqScriptEvent::onEnter / onLeave (old 0x5EB840 /
+0x5EBBB0): whole functions equal in the target
+```
+
+#### 20.117
+`constexpr uintptr_t RtmSeq_PlayFrameSec = 0x4E84C0;   // Reference 20.117`
+
+```text
+game::RtmEvtSequence::playFrameSec(float, bool) (old 0x57C0C0, whole function equal), called each frame by
+RtmEvtJob::execPlayEvent; play position in seconds at this +0xA610 (getPlayFrame = it / (1/30)).
+```
+
+#### 20.118
+`// Reference 20.118`
+
+```text
+game::SeqTitle onEnter (old 0x5EEF10; 128/129 words equal, start equal), onLeave (0x5EF5F0), playEvent (0x5EF750),
+openTitle (0x5EFC60), setupEventTheater2 (0x5F0B60): state functions bool(fw::UpdateInfo const&).
+```
+
+#### 20.119
+`constexpr uintptr_t LayerShd_BeginShader = 0x765B40;   // Reference 20.119`
+
+```text
+layer::LayerShdManager::beginShader(ml::IDrDrawWorkInfo const*) (old 0x8C7850): screen size from the draw info +1408,
+layout size, scales and NDC factors written each frame.
+```
+
+#### 20.121
+`constexpr uintptr_t LayerGrp_EndLinkInvScale = 0x75EC64;   // Reference 20.121`
+
+```text
+layer::LayerObjTopGrp::updateEndLink (old 0x8BDF40, whole function equal) + 0x2A4: fdiv s1, s9, s3 (1 / LayerShdManager
++1500 = screen / layout, loaded at + 0x1DC; s9 = 1.0) -> fmov s1, s9. s1 only scales the child translation (v13).
+```
+
+#### 20.122
+`constexpr uintptr_t LayerGrp_EndLinkChildCall = 0x75EFA4;   // Reference 20.122`
+
+```text
+updateEndLink + 0x5E4: blr x8 (child vfunc +56) with x0 = child (x23), x22 = group, info x21 (+64 = matrix sp+192).
+```
+
+#### 20.123
+`constexpr uintptr_t LayerMesh_WinHeightEnd = 0x754264, LayerMesh_WinGaXEnd = 0x753CEC, LayerMesh_WinGaYEnd = 0x753E98;   // Reference 20.123`
+
+```text
+layer::LayerObjMesh::setUniformWinHeight / setUniformWinGaX / setUniformWinGaY (old 0x8B0530 / 0x8B01C0 / 0x8B0380, whole
+functions equal): the final add x8, x8, #0x140 (x8 = the uniform block written, x21 = the object).
+```
+
+#### 20.124
+`constexpr uintptr_t LayerMesh_WinHeightNdc = 0x753F3C;   // Reference 20.124`
+
+```text
+setUniformWinHeight + 0x7C (old 0x8B05AC): fdiv s0, s1, s0 (2 / LayerShdManager +1508) -> fmov s0, #1.0; s0 is used only
+for the two frame lengths right after.
+```
+
+#### 20.127
+`constexpr uintptr_t LayerGsBlur_UvStored = 0x76B5E4;   // Reference 20.127`
+
+```text
+Instruction after `stp d1, d0, [x9]` in LayerFilterGsBlurObj::update (old 0x8C4460 -> new 0x76B5E0): x9 = UV
+scale/offset in the blur uniform, x22 = render view (its +8 -> target, +16 non-null = the view has its own target:
+the hook then leaves the game's values). Build check {0x76B5E0, 0x6D000121}.
+```
+
+#### 20.128
+`// Reference 20.128`
+
+```text
+ml::MlMem handles (product, debug, graphic: 4-byte mtl::ALLOC_HANDLE each, old 0x14178E0 -> new 0xBB4F40, from
+MlMem::getProductMem new 0x5F1830); mtl::MemManager::maxAllocSize(ALLOC_HANDLE const&) old 0x6F8970 -> 0x5F6750,
+getTotalSize old 0x6F9500 -> 0x5F6BA0 (both take a pointer to the handle).
+```
+
+#### 20.129
+`// Reference 20.129`
+
+```text
+`mov w8, #0x10400000` (debug heap size, 260 MB) in the WorkRootParam setup (new 0x9850, function 0x97B0, before
+bl 0x5F02A0 = ml::WorkRoot::initialize). With frame generation it becomes `mov w8, #0x0A400000` (164 MB). Build check
+{0x9850, 0x52A20808}.
+```
+
+#### 20.130
+`// Reference 20.130`
+
+```text
+fw::MovieManager::open(IAllocator*, char const*) old 0x4F480 -> new 0x2B360, close() 0x4F580 -> 0x2B460, isPlaying()
+0x4F6C0 -> 0x2B530 (cmpfn: 61/61, 22/22, 4/4 equal). Build check {0x2B530, 0xF9400C00}.
+```
+
+#### 20.132
+`// Reference 20.132`
+
+```text
+GLIBPXL pool handle (the game's render targets): GOT 0xB93768 (from the grlib pool init 0x617DE0, called at new 0x603768
+with a size table: GLIBTOP + GLIBCNT 47, GLIBPXL 350, GLIBDEF 40 ... MB from rodata 0x9D1F40, all inside the graphic heap).
+```
+
+#### 20.133
+`// Reference 20.133`
+
+```text
+Return address of the draw call in ml::DrPixlPostObjTMAA::renderSharpnessImpl (old 0x80C8B4 -> new 0x70B0D4): the
+game's last 3D draw into the window (the draw hooks pass the caller's return address as the site).
+```
+
+#### 20.134
+`constexpr uintptr_t UiInput_UpdateEvents = 0x578B50;   // Reference 20.134`
+
+```text
+game::UIInputSendManager::updateEvents(fw::UpdateInfo const&, fw::InputManager const*, unsigned) old 0x61F7F0 -> new
+0x578B50 (cmpfn 603/603 equal; one caller, game::UIInputManager::update). Build check {0x578B80, 0xAA0103F4}
+(mov x20, x1 = the UpdateInfo). fw::Applet::wkUpdate old 0x1F7C0 -> new 0x7F80, same +540 / +544 / +548 layout.
+```
+
+#### 20.135
+`// Reference 20.135`
+
+```text
+game::CharacterController::syncFrame old 0x4B1A60 -> new 0x429E00 (288/288 equal). 0x429FB4 = add w9, w8, #1 of the
+CC +512 counter (x19 = CC, w8 = counter; csinc caps it at 10000). CC dt at +68 (UpdateInfo [2]). The inline hook sets
+w8 = counter + steps - 1. Build checks {0x429FB0, 0xB9420268}, {0x429FB4, 0x11000509}.
+```
+
+#### 20.136
+`constexpr uintptr_t DrPixl_CaptureMainUvSet = 0x6A0E54;   // Reference 20.136`
+
+```text
+ml::DrPixlMan::captureMainFrameBuffer(CGLibTextureBuffer*, unsigned, unsigned) old 0x7E82E0 -> new 0x6A0C90 (139/139
+equal; callers DrMan::captureRender and DrMan::renderView). 0x6A0E54 = mov w1, w23 right after mov x2, sp (the gScal
+vec4 on the stack) and before the setF32SetVec4 call. Build checks {0x6A0E50, 0x910003E2}, {0x6A0E54, 0x2A1703E1}.
+```
+
+#### 20.137
+`// Reference 20.137`
+
+```text
+WorkRootParam graphic heap size: new 0x9858 `orr w8, wzr, #0x20000000` (512 MB, stored at [sp, #48]) -> `mov w8,
+#0x24000000` (576 MB, 0x52A48008). grlib pool size table rodata 0x9D1F40 {GLIBTOP 47 MB, GLIBPXL 350 MB, GLIBDEF 40,
+26, 2, 0.25, 2, 0.5 MB} (20.132): GLIBPXL word at 0x9D1F44 0x15E00000 -> 0x19E00000 (414 MB). The patcher's RW mapping
+covers text through rodata. Build checks {0x9858, 0x320303E8}, {0x9D1F44, 0x15E00000}.
+```
+
+#### 20.138
+`constexpr uintptr_t DrMan_SunTimeEaseMul = 0x62FDA0;   // Reference 20.138`
+
+```text
+ml::DrMan::beginSetup old 0x75CD70 -> new 0x62FAC0 (1158/1158 equal). At new 0x62FD94..0x62FDA8: s1 = (clock time
+[+14436] - eased time [+14444]) x 0.1 (rodata 0x9D39E0; the jump threshold 0.2 at 0x9D39E8), eased += s1. 0x62FDA0 =
+fmul s1, s1, s2; the inline hook replaces s2. Build checks {0x62FD9C, 0xBD49E102}, {0x62FDA0, 0x1E220821}.
+```
+
+#### 20.139
+`constexpr uintptr_t DrEnvTime_BlendRateStore = 0x645818;   // Reference 20.139`
+
+```text
+ml::DrEnvironmentTime::setWeatherNum(DrMan*, bool, int) old 0x779190 -> new 0x6456E0 (94/94 equal; x20 = DrMan).
+0x645758 = ldr s0, [x20, #14400] (the speed the remaining frames are counted down by, DrMan_FrameSpeed); 0x645818 = str
+s0, [x19, #24] (the blend rate); the inline hook replaces s0. callback_Calc_Directional old 0x77A700 -> new 0x646AE0
+(460/460 equal) applies it. Build checks {0x645758, 0xBD784280}, {0x645818, 0xBD001A60}.
+```
+
+#### 20.140
+`constexpr uintptr_t EnvColi_ZoneBlendStore = 0x635DB0;   // Reference 20.140`
+
+```text
+ml::DrEnvColiMan::update old 0x766C50 -> new 0x6359B0 (395/395 equal). At new 0x635D9C cmp w25, w24 (zone changed?);
+0x635DA8/0x635DAC load the pair (600.0, 0.0) from rodata 0x9D0760; 0x635DB0 = str d0, [x19, #144] (remaining, rate);
+the inline hook replaces d0. Build checks {0x635D9C, 0x6B18033F}, {0x635DB0, 0xFD004A60}.
+```
+
+#### 20.141
+`constexpr uintptr_t EnvColi_WeatherBlendStores[] = {0x635CF0, 0x635D18};   // Reference 20.141`
+
+```text
+ml::DrEnvColiMan::update (20.140): old 0x766F8C/0x766F90 and 0x766FB4/0x766FB8 -> new 0x635CEC/0x635CF0 and
+0x635D14/0x635D18: ldr w8, [x8, #4480] (DrPixlPostParm weather frames); str w8, [x19, #124] (the remaining frames); the
+inline hooks replace w8. Build checks on all four words.
+```
+
+#### 20.125
+`constexpr uintptr_t LayerShd_PrepareFinalRender = 0x7664B0, GrlibState_SetViewport = 0x612FC0;   // Reference 20.125`
+
+```text
+grlib::CGLibState::setViewport(LibMainStateViewPort const&) (old 0x728C30; one pointer to {x, y, w, h, near 0, far 1}),
+CGLibState::getMainRenderTarget() (old 0x728F30), CGLibState::endRegisterRenderTarget() (old 0x728E50). Whole functions
+equal. setRenderTarget overloads: setViewport(target size), beginRegister, setRegisterRenderTarget, endRegister.
+```
+
+#### 20.126
+`constexpr uintptr_t GrlibState_Got = 0xB93760;   // Reference 20.126`
+
+```text
+GOT entry of the grlib state pointer (setRegisterRenderTarget: adrp/ldr [0xB93760], ldr x19, [x9]). State +9672 + 8 x
+mrt = registered colour targets (colour buffer + 0x10; a CGLibRenderTarget's colour buffer is at +0x78, so + 0x88).
+```
+
+#### 20.112
+`constexpr bool Ported(uintptr_t offset) { return offset != 0; }`
+
+```text
+0 = not ported to this game: the feature is left out
+```
+
 #### 20.100
 `constexpr uintptr_t TitleMenu_Update = 0x48A04C;`
 
 ```text
-gf::GfMenuObjTitle::update(this) (1.0.0 0x4dd2e4, right before attach 0x4dd374 = 3.0.1 0x48a0dc): the title screen UI,
-called every frame by the main thread on "Press any button" and on the New Game / Continue menu (gdb breakpoint, both
-seen; caller main+0x35AB28). tl::TitleStateMainScreen::update (3.0.1 0x153FC4) runs only once (on entering the state).
-REF a9be4ff4 a9017bfd 910043fd aa0003f3 f9406e68 b4000368 f9403268 91016274
-```
-
-#### 20.101
-`constexpr uintptr_t PtlQuad_LoadW0 = 0x85A66C, PtlQuad_LoadH0 = 0x85A67C, PtlQuad_LoadW1 = 0x85A68C, PtlQuad_LoadH1 = 0x85A6AC;`
-
-```text
-ptlib quad helper 0x85A5AC (callers: screen blur 0x85C624/69C/7A4/7EC/83C/874, debug texture view 0x83FC58): ldr s0,
-[x24,#1360] / ucvtf s0 (0x85A670); ldr s1,[x24,#1364] / ucvtf s1 (0x85A680); ldr s3,[x24,#1360] / ucvtf s3 (0x85A694);
-ldr s0,[x24,#1364] / ucvtf s0 (0x85A6B4). x9 is free until 0x85A724.
+game::MenuSeqTitle::onTick(fw::UpdateInfo const&) (old 0x442380): the title screen menu sequence, every frame while it
+shows (press any key and the New Game / Continue buttons)
 ```
 
 #### 20.102
 `constexpr uintptr_t DevGraph_GetFrameSyncSec = 0x6A36BC, FrameSec = 0xEA538C;`
 
 ```text
-ml::DevGraph::getFrameSyncSec (1.0.0 0x713754): vfunc 208 (refresh period) x [GOT 0xB8CB70] interval (the PresentInterval
-global). All readers of the interval global (GOT 0xB8CB70, adrp within 200): 0x6A36CC (this), 0x6A407C (setter),
-0x6A41FC (apply), 0x6AAA90 (DR budget), 0x6AB05C (render sync limiter). FrameSec: float global via GOT 0xB845D8,
-written only at 0x328FC4 (init), read at 0x142690 0x27E7E4 0x2C9298 0x2C92C0 0x2C92EC 0x2C9314 0x318654 0x32CCE4
-0x42D28C 0x4A4484 0x556FB4 0x557004 0x55E2A0
+XC2's frame-time hooks: not ported (0)
 ```
 
 #### 20.103
 `constexpr uintptr_t Framework_BeginFrameTail = 0x183194, Framework_UpdateInfo = 0x78;`
 
 ```text
-fw::Framework::beginFrame 3.0.1 0x18307C (1.0.0 0x17BF38, first 32 bytes identical); 0x183194 = ldr w8,[x0,#132] after
-the per-layer loop, reached by both branches; x0 = this
+XC2's fw::Framework::beginFrame step: not ported (0)
 ```
 
 #### 20.104
 `constexpr uintptr_t DrMan_SpeedStoreA = 0x71B840, DrMan_SpeedStoreB = 0x71CE80;   // Reference 20.104`
 
 ```text
-str s0,[x19,#7308] after ldr [#7300], ldr [#7304], fmul: 0x71B840 (beginSetup) and 0x71CE80 (apply); the only float
-stores to +7308 (constructor 0x71A2F0 stores 1.0). Same offsets as 1.0.0 (0x7c9c84 / 0x7cb34c / 0x7cb4f8). setGlbSpd
-3.0.1 0x709C1C, vtable entry 0xB7A0A0 (address point 0xB7A010)
+the renderer speed (ml::DrMdoMat::updateFlagWaveTbl steps [DrMan + 14400] x 1/30 per render frame): DrMan::beginSetup
+(old 0x75CE7C = target 0x62FBCC: ldr s1, [x19, #14404] after fmov s0, w8 = glbSpd [14292]) and DrMan::applyView (old
+0x75EF08 = target 0x631A78: ldr s1, [x0, #14404] after s0 = glbSpd x view speed): hooked before both products are
+stored (+14400, +14408)
 ```
 
 #### 20.105
 `constexpr uintptr_t GameEvent_Instance = 0xD6CB90, GameEvent_CurrentId = 6412, DataEvent_GetEventType = 0x24ED5C;`
 
 ```text
-GfGameEvent (var 0xD6CB90 via GOT 0xB86200): current event id at +6412 (+6408 too; written by its play 0x2A0CDC for
-scenario events and by gevPlayEvent 0x2A17F8 for the others). gf::GfDataEvent::getEventType(id) 3.0.1 0x24ED5C (1.0.0
-0x2B0DC8): finds the EVT_list table holding id, returns its "category" u8 (0 for id 0). gevPlayEvent compares it with 1.
-Live: story event 10504 = category 3; talk cutscenes 41124 / 40090 (text bubbles) went through gevPlayEvent
+XC2's event category (GfGameEvent / GfDataEvent): not ported (0); XCDE's events are game:: classes
 ```
 
-#### 20.107
-`enum class Mode { Full, LogoOnly, Off };`
+#### 20.142
+`constexpr uintptr_t WorkCpuSyncYielded[] = {0x5EB430, 0x5EB530, 0x5EB624};`
 
 ```text
-what the module may do with this main (game.cpp DetectMode, decided once in exl_main before any hook)
+ml::WorkCpu::sync(int, WKCPU_SYNC, CPUID) 0x5EB1F0 (old 0x6E8930, equal): after `bl nn::os::YieldThread` in its three loops.
+0x5EB430 (yield at 0x5EB424) is the one the main thread runs: the game's CPUID of core 0 is 1, the other two loops are for CPUID 0.
+gdb at the docked 1080p title: MainThread there in 8 of 8 samples, from endRender (0x5EDE14) <- WorkRootState::runSingle
 ```
 
-#### 20.108
-`// Reference 20.108`
+#### 20.143
+`constexpr uintptr_t LayerManager_ScreenWidth = 0x749890, LayerManager_ScreenHeight = 0x7498A0;`
 
 ```text
-fw::MovieManager (1.0.0 -> 3.0.1, map_old.py, whole windows equal): open(IAllocator*, unsigned) 0x18F040 -> 0x191E54,
-open(IAllocator*, int, int, unsigned) 0x18F25C -> 0x192070, close() 0x18F150 -> 0x191F64, isplaying() 0x18F63C ->
-0x192434 (player +0x30, null -> false; else its vtable +0x68).
+layer::LayerManager::getScreenWidth() / getScreenHeight() (old 0x89A6B0 / 0x89A6E0): ldr x8,[x0,#0x48]; ldr s0,[x8,#0x5B0 / #0x5B4]; ret
 ```
 
 ## 21. source/program/gputrace.hpp
@@ -6655,14 +7076,14 @@ open(IAllocator*, int, int, unsigned) 0x18F25C -> 0x192070, close() 0x18F150 -> 
 `constexpr uintptr_t LayerRect_LoadX = 0x832DFC, LayerRect_LoadY = 0x832E10, LayerRect_LoadR = 0x832E24, LayerRect_LoadB = 0x832E38;`
 
 ```text
-layer group bounding rect (1.0.0 layer::LayerObjTopLayout::updateBeginLayout family, 3.0.1 fn 0x832CA8): the normalized
-bbox (x20 +100/+104/+92/+96) times LayerShdManager ([[main+0xC232C8]+88]) +1328/+1332 -> shorts at node +400..+406
-(LayerResRenderInfo +16..+22). Loads: ldr s1,[x8,#1328] 0x832DFC / 0x832E24, ldr s1,[x8,#1332] 0x832E10 / 0x832E38
-(bd453101 / bd453501). +1360/+1364 = layout size 1280x720 floats.
+layer group bounding rect (layer::LayerObjTopLayout::updateBeginLayout, old 0x8B7350, whole function equal): the
+normalized bbox times the LayerShdManager screen size +1456 / +1460 (XC2 +1328 / +1332) -> shorts at node +420..+426.
+XCDE loads each size once (ldr s2, [x8, #1456] old 0x8B7510; ldr s3, [x8, #1460] old 0x8B7524). Layout size floats
+at +1488 / +1492 (1280x720; beginShader: ldr s4, [x19, #1488]; fdiv).
 ```
 
 #### 21.1
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
 debug build only (source/debug/gputrace.cpp)
@@ -6720,10 +7141,10 @@ Buttons held now (player 1 or handheld)
 ## 23. source/program/log.hpp
 
 #### 23.1
-`#define XC2FSR_SD_DIR "sd:/atmosphere/contents/0100E95004038000/xc2fsr"`
+`#define XC1FSR_SD_DIR "sd:/atmosphere/contents/0100FF500E34A000/xc1fsr"`
 
 ```text
-Everything xc2fsr reads and writes on the SD card lives in its title folder (nothing on the card's root):
+Everything xc1fsr reads and writes on the SD card lives in its title folder (nothing on the card's root):
 config.ini, shaders.pak, and in the debug build log.txt (overwritten every boot) and dump/
 ```
 
@@ -6762,11 +7183,11 @@ three functions.
 ## 24. source/program/loggers.hpp
 
 #### 24.1
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
 Specify logger implementations here.
-xc2fsr: the release build has none (no exlaunch log text in the module)
+xc1fsr: the release build has none (no exlaunch log text in the module)
 ```
 
 ## 25. source/program/main.cpp
@@ -6800,17 +7221,10 @@ release: no text
 ```
 
 #### 25.5
-`const game::Mode mode = game::DetectMode();`
+`if (!game::BuildMatches()) return;   // Reference 25.5`
 
 ```text
-Off: nothing is hooked or patched (the game runs unmodified)
-```
-
-#### 25.6
-`if (mode == game::Mode::LogoOnly) {`
-
-```text
-LogoOnly: boot (memory for the label), the NVN loader (present + window textures) and the title menu hook only
+another build of the game (other update): the module stays inert (no hook, no patch) instead of patching wrong code
 ```
 
 ## 26. source/program/menu.cpp
@@ -7017,7 +7431,7 @@ the game's heights only; a range's min never above its max, its max never below 
 `case IT_BLOOM: {`
 
 ```text
-off -> fast -> original (bloom_source 0 -> 2 -> 1), left: back
+off -> fast -> XC2 fast -> original (bloom_source 0 -> 2 -> 3 -> 1), left: back (the order had no 3: XC2 fast was unreachable in the menu)
 ```
 
 #### 26.29
@@ -7320,12 +7734,12 @@ the present count, for TitleMainScreenUpdate (declared above it)
 ```
 
 #### 26.73
-`const char kLabel[] = "xc2fsr " XC2FSR_VERSION;`
+`const char kLabel[] = "xc1fsr " XC1FSR_VERSION;`
 
 ```text
-Title screen version label "xc2fsr <version>" above the game's copyright line (bottom right): white text in a black box
+Title screen version label "xc1fsr <version>" above the game's copyright line (bottom right): white text in a black box
 sized to the text (padding LABEL_PAD_X / LABEL_PAD_Y), copied opaque into the window like the panels. Version =
-release.hpp XC2FSR_VERSION, written by mkpkg from the package number (pNNN -> 0.<NNN / 100>.<NNN % 100>).
+release.hpp XC1FSR_VERSION, written by mkpkg from the package number (pNNN -> 0.<NNN / 100>.<NNN % 100>).
 ```
 
 #### 26.74
@@ -7453,34 +7867,6 @@ Close) "A confirm"; always "B back" (no effect on the main page)
 returns the rows drawn: the overlay is copied only that tall (user: no empty rows when frame generation is off)
 ```
 
-#### 26.91
-`if (game::LogoOnly()) return;`
-
-```text
-LogoOnly: no pad hooks (the menu cannot open)
-```
-
-#### 26.92
-`size_t GpuBytes() { return game::LogoOnly() ? CMD_SLOTS * CMD_BYTES + LABEL_BYTES : GPU_BYTES; }`
-
-```text
-LogoOnly: command buffers and the label only (no menu panels / stats overlay)
-```
-
-#### 26.93
-`const bool logoOnly = game::LogoOnly();`
-
-```text
-LogoOnly: no input (no menu) and no stats overlay, only the title label
-```
-
-#### 26.94
-`const bool red = game::LogoOnly();`
-
-```text
-LogoOnly: red box (FPSLocker's patch detected: xc2fsr is not active); RGBA8 R = 192, RGB10A2 R = 768
-```
-
 #### 26.95
 `char hint[64];`
 
@@ -7508,7 +7894,7 @@ fsr_sharpening values; the "Fixed sharpness" item below only changes the fixed o
 
 ```text
 frame generation off at once while on, back when switched off again; not a config.ini key (never saved, off at every
-start). The "Frame generation (restart)" item above only changes what Save writes (17.102)
+start). The "Frame generation (restart)" item above only changes what Save writes (17.91)
 ```
 
 #### 26.99
@@ -7630,14 +8016,14 @@ exl_main: resolve the functions (newlib's are used if one is missing)
 ## 31. source/program/nvn_procs.hpp
 
 #### 31.1
-`#define XC2FSR_NVN_PROCS_RELEASE(X) \`
+`#define XC1FSR_NVN_PROCS_RELEASE(X) \`
 
 ```text
 Generated: NVN functions used by the module, resolved with nvnDeviceGetProcAddress
 ```
 
 #### 31.2
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
 the debug build's own (nvnhook_debug.inc: GPU error check)
@@ -7677,7 +8063,7 @@ full: reuse a slot
 `XDBG(OwnPoolWrap();)`
 
 ```text
-xc2fsr's own pools / textures go into the pool map too
+xc1fsr's own pools / textures go into the pool map too
 ```
 
 #### 32.6
@@ -7862,34 +8248,6 @@ read live: pending 1, crop 0, DrMan docked 0). Clamped to the oldest slot still 
 ```
 
 #### 32.30
-`if (game::LogoOnly()) { menu::OnWindowTextures(count, textures); realWindowSetTextures(builder, count, texture...`
-
-```text
-LogoOnly: only the menu learns the window textures (for the label)
-```
-
-#### 32.31
-`if (game::LogoOnly()) { menu::OnPresent(queue, window, index); realPresentTexture(queue, window, index); retur...`
-
-```text
-LogoOnly: the label is drawn, then the real present (no FSR / frame generation / frame rate work)
-```
-
-#### 32.32
-`if (game::LogoOnly()) return LogoHook(name, real);`
-
-```text
-LogoOnly: only the present and window texture functions are wrapped
-```
-
-#### 32.33
-`PFNNVNGENERICFUNCPTRPROC LogoHook(const char* name, PFNNVNGENERICFUNCPTRPROC real) {`
-
-```text
-the functions wrapped in LogoOnly mode
-```
-
-#### 32.34
 `PFNNVNSAMPLERBUILDERSETMAXANISOTROPYPROC realSetMaxAnisotropy = nullptr;`
 
 ```text
@@ -7897,19 +8255,20 @@ anisotropic filtering override: the game's nvnSamplerBuilderSetMaxAnisotropy (gr
 wrapped; linear mag + linear-mipmapped min samplers get the forced value, the game's own value is counted (GameAnisotropy)
 ```
 
-#### 32.35
+#### 32.31
 `if (anisoForced < 0) anisoForced = fsr::Settings().anisotropy;`
 
 ```text
 fixed at the first sampler: samplers are cached and built while loading, a runtime change would mix old and new ones
 ```
 
-#### 32.36
-`if (!fg::Present(queue, window, index, realPresentTexture)) { realPresentTexture(queue, window, index); fps::AfterPresent(window); }   // Reference 32.36`
+#### 32.32
+`if (!fg::Present(queue, window, index, realPresentTexture)) { realPresentTexture(queue, window, index); fps::AfterPresent(window); }   // Reference 32.32`
 
 ```text
 after the real present: the present interval actually in use (fps 14.11), in case another tool changed it
 ```
+
 ## 33. source/program/nvnhook.hpp
 
 #### 33.1
@@ -7920,7 +8279,7 @@ NVN interception: the game's device, the texture/sampler pools it set on each co
 ```
 
 #### 33.2
-`#define XC2FSR_NVN_MEMBER(name, type) type name;`
+`#define XC1FSR_NVN_MEMBER(name, type) type name;`
 
 ```text
 Our NVN functions (raw driver entry points, not the game's)
@@ -7985,6 +8344,7 @@ Symbol of another module (sdk), 0 if missing
 most common max anisotropy the game asked for on linear-mipmapped samplers (0 = none seen yet); AnisotropyApplied = how many
 samplers got the forced value
 ```
+
 ## 34. source/program/offsets.hpp
 
 #### 34.1
@@ -8024,10 +8384,10 @@ The SD card (config.ini, shaders.pak; the debug build's log.txt): mounted once t
 ## 36. source/program/setting.hpp
 
 #### 36.1
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
-xc2fsr: exlaunch's own logging and assert texts only in `make DEBUG=1`
+xc1fsr: exlaunch's own logging and assert texts only in `make DEBUG=1`
 ```
 
 #### 36.2
@@ -8082,7 +8442,7 @@ Sanity checks.
 ## 37. source/program/shaderdump.hpp
 
 #### 37.1
-`#ifdef XC2FSR_DEBUG`
+`#ifdef XC1FSR_DEBUG`
 
 ```text
 debug build only (source/debug/shaderdump.cpp)
@@ -8093,7 +8453,7 @@ debug build only (source/debug/shaderdump.cpp)
 
 ```text
 Debug (config dump_tmaa_shader = 1): the shaders of the programs the game binds inside TMAA (DrPixlPostObjTMAA::render,
-renderTMAA) written to sd .../xc2fsr/dump/ as NVN control + code sections, once per program, for disassembly.
+renderTMAA) written to sd .../xc1fsr/dump/ as NVN control + code sections, once per program, for disassembly.
 ```
 
 #### 37.3
@@ -8368,7 +8728,6 @@ the previous profile's stamps are read: a frame 3+ back is done
 -1: one job more every RAMP_FRAMES frames
 ```
 
-
 #### 41.8
 `int StripOverride(int n) {   // Reference 41.8`
 
@@ -8376,16 +8735,17 @@ the previous profile's stamps are read: a frame 3+ back is done
 debug fg_strips: > 0 = that strip width, -1 = 0 / 8 / 16 / 32 in turn per 60 frames (the profile then measures frame 30 of
 each window and logs the width), 0 = FG_STRIPS
 ```
+## 42. source/debug/fg_backend_debug_api.inc
 
-#### 41.9
-`int AltOffset(int pass) {   // Reference 41.9`
+#### 42.1
+`int ProbeRecord(NVNcommandBuffer* cmd, NVNbufferAddress gpu, int max) {`
 
 ```text
-debug fg_alt (A/B of frame generation shader builds, like the upscaler's alt_shaders): 1 = always alt1, 2 = base / alt1 /
-alt2 / alt3 in turn per 60 frames (profile at frame 30 of each window, its line says "alt N"). Alts exist for the t = 0.5
-game motion vector field, disocclusion mask and previous depth passes and the optical flow v5 search ("<pass>_alt1..3" in
-shaders.pak, debug pak only)
+Debug build only: fg_backend.cpp includes this at namespace backend (debug.hpp)
+Probe (debug): up to 64 texels of the middle row of every texture's first level (and the first bytes of every buffer),
+copied to `gpu` (PROBE_BYTES each); ProbeLog prints them after the GPU is done
 ```
+
 ## 42. source/debug/fg_backend_debug_api.inc
 
 #### 42.1
@@ -8601,14 +8961,14 @@ the debug functions (fg_debug.inc, at the end of this namespace)
 ## 46. source/debug/fps_debug.inc
 
 #### 46.1
-`#ifndef XC2FSR_CUT_TICK_LOG`
+`#ifndef XC1FSR_CUT_TICK_LOG`
 
 ```text
 Debug build only: fps.cpp includes this inside its anonymous namespace (debug.hpp)
 ```
 
 #### 46.2
-`#define XC2FSR_CUT_TICK_LOG 0`
+`#define XC1FSR_CUT_TICK_LOG 0`
 
 ```text
 (p204/p205): its SD writes on the update thread made frames late (cut glitches)
@@ -8618,7 +8978,7 @@ Debug build only: fps.cpp includes this inside its anonymous namespace (debug.hp
 `void DebugCutTicks(uint64_t now, uint64_t last, float step) {`
 
 ```text
-the event timeline's advance per tick (cutscenes, XC2FSR_CUT_TICK_LOG 1)
+the event timeline's advance per tick (cutscenes, XC1FSR_CUT_TICK_LOG 1)
 ```
 
 #### 46.4
@@ -8655,6 +9015,68 @@ what the game compares: its measured GPU time (DrMeasured) against S0 * interval
 ```text
 the game's measured frame GPU time (ns) for the DR log
 ```
+
+#### 46.9
+`// Reference 46.9`
+
+```text
+debug (log = 1): every 60 presents, how many move-counter increments the game asked for, how many were counted (13.78)
+and the highest value
+```
+
+#### 46.10
+`// Reference 46.10`
+
+```text
+debug (log = 1): every 10th time-of-day ease step (13.80) with a gap of more than 0.0005 day: eased time, gap to the
+clock (also in minutes), present step
+```
+
+#### 46.11
+`// Reference 46.11`
+
+```text
+debug (log = 1): at each present, DrMan's clock time of day (+14436, both buffers) and eased time (+14444) when one of
+them moved by more than 0.0003 day since the last logged line
+```
+
+#### 46.12
+`// Reference 46.12`
+
+```text
+debug (log = 1): one line when an environment light blend (13.82) starts (frames left = 1 / rate) and one when it ends
+```
+
+#### 46.16
+`// Reference 46.16`
+
+```text
+debug (log = 1): at each present, the DrPixlPostParm (DrMan +416 + 8 x buffer +14424) floats the shadow cache update
+compares with its cached copies (+860..+944: cascade parameters +876..+936; +4400..+4432: +4416/+4420/+4424; +4544..+4572:
++4556/+4560, written by DrMdoCtlSeam::calcBegin): one line listing the ones that moved by more than 0.05% since last.
+```
+
+#### 46.15
+`// Reference 46.15`
+
+```text
+debug (log = 1): ml::DrLightMan::updateDir (old 0x77EDE0 -> new 0x64A8F0, 142/142 equal) builds the combined
+directional light direction at DrLightMan +272 (DrMan +2384 = DrLightMan; the shadow cache compares it, x24 +0x18794);
+after it, one line per present when it moved by more than 0.001, with the first 4 directional lights (list at +16, next
+at +16): their direction +112 and flags +28.
+```
+
+#### 46.13
+`// Reference 46.13`
+
+```text
+debug (log = 1), shadow sweep hunt: ml::DrEnvironmentAnim::calcAnimDir (old 0x7715D0 -> new 0x63EE90, 235/235 equal)
+writes the directional light's direction at DrLightObjDir +112; one line per light per present when it moved by more
+than 0.002 since the last line. DrPixlShadowCacheMan::buffUpdate (old 0x800F50 -> new 0x6B3100) and
+DrMdlMan::callShadowCacheUpdate(mask) (old 0x763320 -> new 0x634870): a line per buffer update, per full refresh (mask
+-1), and a tile-update summary at most every 30 presents.
+```
+
 
 ## 47. source/debug/frameprobe.cpp
 
@@ -8857,6 +9279,23 @@ motion blur 'dpch'.z: > 0 from a camera cut on
 TMAA render() begins: the "all uniforms" log steps
 ```
 
+#### 48.20
+`// Reference 48.20`
+
+```text
+Logs the game's three ml heaps (ml::WorkRootMem::initialize: product 2200 MB + debug 260 MB from one malloc, graphic
+512 MB from a second malloc; sizes from the WorkRootParam built at new 0x9848..0x986C) with mtl::MemManager::getTotalSize /
+maxAllocSize and the lowest largest-free value seen. Purpose: find which heap has slack, so 1080p + frame generation
+(72 MB more from the C heap; the 512 MB malloc failed -> crash at boot) can take memory from it.
+```
+
+#### 48.21
+`// Reference 48.21`
+
+```text
+Also logs the GLIBPXL pool (the game's render targets; handle via GOT 20.132): size, largest free, lowest seen.
+```
+
 ## 49. source/debug/fsr_debug_frame.inc
 
 #### 49.1
@@ -9055,21 +9494,6 @@ uniform log of the next (cut glitch at 1080p)
 whole-frame log: from now (after this frame's final pass) to the next one's
 ```
 
-#### 50.17
-`SetVec4B::InstallAtOffset(0x6FDAE0); SetVec4C::InstallAtOffset(0x6FDB38); SetVec4D::InstallAtOffset(0x6FDB90);`
-
-```text
-the one-frame uniform log (ZL + ZR + Right) shows these too
-(Init runs before config.ini is read: never gate an install on cfg here; the callbacks check UniAllOn)
-```
-
-#### 50.18
-`LayerSite0::InstallAtOffset(0x82E78C); LayerSite1::InstallAtOffset(0x82F284); LayerSite2::InstallAtOffset(0...`
-
-```text
-(p211: no PtlBlurCenter: the effect's centre stays in ptlib's 1280x720 units)
-```
-
 #### 50.19
 `void TmaaProbeRecord(game::TMAA* self) {`
 
@@ -9099,7 +9523,7 @@ Bloom probe (bloom_probe = 1): TMAA's bloom around (probe_x, probe_y) of a 1280x
 ------------------------------------------------------------------ debug: row probe (debug_probe_frame)
 For one whole frame after the event frame passes a debug_probe_frame value: after every draw into a color target, one
 row (y = 5/16 of the height) and one column (x = 5/16 of the width) of that target are copied to CPU memory, with the
-draw's site, target size / format and viewport. Written to xc2fsr/dump/rows_<event frame>.bin once the GPU is done:
+draw's site, target size / format and viewport. Written to xc1fsr/dump/rows_<event frame>.bin once the GPU is done:
 where the picture first turns into the tiled 2/3 copy (docked 1080p cut glitch).
 ```
 
@@ -9192,7 +9616,7 @@ the bloom probe replaces the 16-point probe (both copy right after TMAA's draw)
 `if (!s->bpLogAt && (s->bpCount > 0 || logFrame)) BloomProbeRecord(self);`
 
 ```text
-draw skipped: xc2fsr's bloom filter
+draw skipped: xc1fsr's bloom filter
 ```
 
 #### 50.36
@@ -9245,11 +9669,35 @@ hook the census report crashed the game after docking, p86)
 ```
 
 #### 50.43
-`static void* lastSelf = nullptr;`
+`// Reference 50.43`
 
 ```text
-log = 1: one line per TMAA call whose instance / color size changed or that is not the first of its present (300 max):
-finds a second view (render-to-texture, e.g. the Chapter 2 projector lens at ~176x176) going through TMAA and so FSR
+1080p UI test tool: after layer::LayerShdManager::beginShader (20.119) the floats at +1440 + 4 i whose bit i is set in
+mask are replaced by value[i]; written live with sys-botbase (address logged at boot). +1456/+1460 screen, +1488/+1492
+layout, +1496..+1504 screen/layout scales, +1508/+1512 NDC factors.
+```
+
+#### 50.44
+`HOOK_DEFINE_INLINE(LayerEndLinkChild) {`
+
+```text
+1080p UI test tool: before updateEndLink calls a linked child (20.122) log the group rect (+420..+426), the child, its size
+(+424/+426) and the 2x3 matrix handed to it (info +64), while linkLog (poked live) is > 0.
+```
+
+#### 50.45
+`void MeshWinLog(int type, exl::hook::InlineCtx* ctx) {`
+
+```text
+1080p UI test tool: the 80 uniform floats layer::LayerObjMesh window meshes (9-slice frames with repeated centre tiles)
+write, with the object's size (+424/+426), one object per frame while meshLog (poked live) is > 0 (20.123).
+```
+
+#### 50.46
+`static uint32_t frame = 0, seen = 0, next = 0;   // Reference 50.46`
+
+```text
+one log line per frame (many lines from one frame killed the game in XC2): the next-th child call of each frame.
 ```
 
 ## 51. source/debug/fsr_debug_keys.inc
@@ -9515,7 +9963,7 @@ Debug build only: nvnhook.cpp includes this inside its anonymous namespace, befo
 `PFNNVNMEMORYPOOLINITIALIZEPROC ownPoolInit = nullptr;`
 
 ```text
-the pool map (below) wraps xc2fsr's own pool creation
+the pool map (below) wraps xc1fsr's own pool creation
 ```
 
 #### 55.3
@@ -9539,7 +9987,7 @@ GPU queue to share FSR's per-frame memory)
 
 ```text
 Memory pool map (debug, log = 1 + gpu_trace = 1): every pool's GPU address range, who made it (main+offset or
-xc2fsr's own) and at which presents it was made / finalized. An MMU fault's address is looked up in it: a freed pool
+xc1fsr's own) and at which presents it was made / finalized. An MMU fault's address is looked up in it: a freed pool
 there = something still used memory that was given back; no pool = an address outside every pool.
 ```
 
@@ -9547,7 +9995,7 @@ there = something still used memory that was given back; no pool = an address ou
 `PFNNVNMEMORYPOOLFINALIZEPROC realPoolFinalize = nullptr;`
 
 ```text
-(xc2fsr never finalizes its pools)
+(xc1fsr never finalizes its pools)
 ```
 
 #### 55.7
@@ -9827,7 +10275,7 @@ whole lines: the next code line is the anchor
 ```
 
 #### 61.11
-`HEADER = '''# xc2fsr source notes`
+`HEADER = '''# xc1fsr source notes`
 
 ```text
 ------------------------------------------------------------------ document
@@ -9854,13 +10302,12 @@ only comments (a generator writes "Reference" into its output's text)
 
 ```text
 pack_shaders.py <shaders dir> <out shaders.pak>: all compiled shaders (<dir>/*.bin, <dir>/fg/*.bin) in one file that
-xc2fsr loads instead of the loose files (fsr.cpp LoadShaderPak). No names inside: an index sorted by the FNV-1a 32 hash of
+xc1fsr loads instead of the loose files (fsr.cpp LoadShaderPak). No names inside: an index sorted by the FNV-1a 32 hash of
 each shader's key, "<name><suffix>" as the manifests name it ("luma_pyramid.code.bin", "fg/ffx_..._pass.control.bin"),
 searched by binary search.
   header  16 B: 'XSPK', version 2, entry count, 0
   index   16 B per entry, ascending hash: key hash, data offset, size, CRC32
   data    each file, 256-byte aligned
-"<pass>_alt" builds (debug A/B, fsr.cpp AltPass) are left out unless XC2FSR_PACK_ALT is set
 ```
 
 #### 62.2
@@ -9904,7 +10351,7 @@ there; without it "pass N" / "fg pass N".
 `bool LoadLooseShader(const char* name, const char* suffix, uint8_t* dst, uint32_t bytes, uint32_t crc) {`
 
 ```text
-Debug build only: without shaders.pak, the shader from XC2FSR_SD_DIR/shaders/<name><suffix> (needs the names of
+Debug build only: without shaders.pak, the shader from XC1FSR_SD_DIR/shaders/<name><suffix> (needs the names of
 dev/shader_names.hpp), exactly `bytes` long with CRC32 `crc`. The release build reads shaders.pak only.
 ```
 
@@ -9925,7 +10372,7 @@ tools/pack_shaders.py), size and CRC32, so the published source has the hashes o
 `src = open(os.path.join(ROOT, 'dev', 'shader_names.hpp')).read()`
 
 ```text
-the names of one table in order; entries inside "#ifdef XC2FSR_DEBUG" (the debug build's passes, at the end) keep that
+the names of one table in order; entries inside "#ifdef XC1FSR_DEBUG" (the debug build's passes, at the end) keep that
 #ifdef in the manifest
 ```
 
@@ -9936,8 +10383,8 @@ the names of one table in order; entries inside "#ifdef XC2FSR_DEBUG" (the debug
 
 ```text
 make_public.py <out dir>: the published source, release only. Copies the project without dev/, source/debug,
-config_debug.ini and shaders; in source/program removes every #ifdef XC2FSR_DEBUG part (keeps #ifndef / #else ones),
-every XDBG(...) and XLOG(...), folds XC2FSR_DEBUG_BUILD, drops the headers that are empty then (debug.hpp, census.hpp,
+config_debug.ini and shaders; in source/program removes every #ifdef XC1FSR_DEBUG part (keeps #ifndef / #else ones),
+every XDBG(...) and XLOG(...), folds XC1FSR_DEBUG_BUILD, drops the headers that are empty then (debug.hpp, census.hpp,
 shader_names.hpp, ...) and the DEBUG option of the Makefile / common.mk and README. mkpkg.sh builds the result and checks
 it against the private release build.
 ```
@@ -9967,7 +10414,7 @@ every call name(...) as (start, end after ")")
 `def strip_ifdefs(text):`
 
 ```text
-#ifdef XC2FSR_DEBUG parts out, #ifndef XC2FSR_DEBUG / #else parts in (their directives dropped); other conditionals untouched
+#ifdef XC1FSR_DEBUG parts out, #ifndef XC1FSR_DEBUG / #else parts in (their directives dropped); other conditionals untouched
 ```
 
 #### 69.6
@@ -10001,7 +10448,7 @@ nothing left (only #pragma once / includes / comments), or the debug-only pass n
 ```
 
 #### 69.10
-`s = re.sub(r'(?m)^.*XC2FSR_DEBUG_(VALUE|ARRAY).*$', '\x00', s)`
+`s = re.sub(r'(?m)^.*XC1FSR_DEBUG_(VALUE|ARRAY).*$', '\x00', s)`
 
 ```text
 fsr::Config's debug settings (and their macros): no release code reads them
@@ -10011,7 +10458,7 @@ fsr::Config's debug settings (and their macros): no release code reads them
 `if path.endswith('nvn_procs.hpp'):`
 
 ```text
-the NVN function list without its debug part: one XC2FSR_NVN_PROCS
+the NVN function list without its debug part: one XC1FSR_NVN_PROCS
 ```
 
 #### 69.12
@@ -10032,41 +10479,9 @@ public source builds the identical module (same GNU build id) as the full source
 ## 70. source/program/release.hpp
 
 #### 70.1
-`#define XC2FSR_VERSION "1.0.0"`
+`#define XC1FSR_VERSION "1.0.0"`
 
 ```text
 the version shown on the title screen (menu.cpp): mkpkg.sh writes it from the package number, pNNN -> 0.<NNN / 100>.<NNN % 100>
 (user: p330 = 0.3.30)
-```
-
-## 71. tools/gen_build_check.py
-
-#### 71.1
-``
-
-```text
-gen_build_check.py <clean XC2 3.0.1 main.img>: writes source/program/build_check.hpp: the first 4 words at every
-code offset in game.hpp (uintptr_t 0x10000 .. end of .text), the title label's sites, and FPSLocker's patched runs
-(from its 3.0.1 yaml MASTER_WRITE)
-```
-
-## 72. source/program/build_check.hpp
-
-#### 72.1
-``
-
-```text
-generated by tools/gen_build_check.py from the clean 3.0.1 main: expected code (game.cpp DetectMode)
-```
-
-## 73. source/debug/fsr_debug_dump.inc
-
-#### 73.1
-`namespace dump {`
-
-```text
-FSR input dump for offline replay in fsrtest: one frame at a time, the colour / depth / motion vector crop copied to a
-CPU-visible pool with a timestamp after the copies; the next RunFsr waits for that timestamp (the game's render thread
-stalls, so use a fixed frame step: unlock_fps 0) and writes dump/fsrin_NNN.bin = Header + raw texels (row stride =
-crop width x bpp, offsets in the header). Memory comes from FSR's arena on first use.
 ```

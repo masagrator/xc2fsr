@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <bit>
 #include "fps.hpp"
-#include "fg.hpp"
 #include "boot.hpp"
 #include "nnlibc.hpp"
 #include <cmath>
@@ -16,6 +15,7 @@
 #include "nn/fs.hpp"
 #include "log.hpp"
 #include "nvnhook.hpp"
+#include "fg.hpp"
 #include "fsr_passes.hpp"
 #include "shader_names.hpp"
 #include "census.hpp"
@@ -45,10 +45,10 @@ namespace fsr {
         ProfileSnapshot g_profile{};
 
         // Reference 16.6
-#ifndef XC2FSR_ARENA_MB
-#define XC2FSR_ARENA_MB 60
+#ifndef XC1FSR_ARENA_MB
+#define XC1FSR_ARENA_MB 60
 #endif
-        constexpr size_t ARENA_BYTES = (size_t)XC2FSR_ARENA_MB << 20;
+        constexpr size_t ARENA_BYTES = (size_t)XC1FSR_ARENA_MB << 20;
         uint8_t* arena = nullptr;   // Reference 16.7
         size_t arenaUsed = 0;
 
@@ -100,11 +100,11 @@ namespace fsr {
         constexpr int UBO_PER_SLOT = 32;
         constexpr size_t UBO_STRIDE = 512;   // Reference 16.18
         // Reference 16.20
-        constexpr int PROF_POINTS = 16, PROF_SLOTS = 4, PROF_LABELS = 64, PROF_PERIOD = 300;
-        constexpr int PROF_CLEARS = 62, PROF_COPY = 63;   // Reference 16.21
+        constexpr int PROF_POINTS = 16, PROF_SLOTS = 4, PROF_LABELS = 32, PROF_PERIOD = 300;
+        constexpr int PROF_CLEARS = 30, PROF_COPY = 31;   // Reference 16.21
         static_assert(PASS_COUNT < PROF_CLEARS, "profile labels overlap the passes");
         constexpr size_t PROF_BYTES = (size_t)PROF_POINTS * PROF_SLOTS * 16;
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
         constexpr size_t PROBE_BYTES = 0x1000;   // Reference 16.19
         // Reference 16.22
         constexpr int GT_POINTS = 8, GT_SLOTS = 4;
@@ -133,7 +133,7 @@ namespace fsr {
             // Reference 16.31
             int profCount[PROF_SLOTS] = {}; uint8_t profLabel[PROF_SLOTS][PROF_POINTS] = {}; int profSlot = 0;
             bool shadersMissing = false;
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
             size_t probeOffset = 0, gtOffset = 0, tpOffset = 0;
             size_t bpOffset = 0; int bpCount = 0, bpX = 0, bpY = 0; uint32_t bpFirst = 0, bpLogAt = 0; float bpExposure[BP_FRAMES] = {}; bool bpSkipped[BP_FRAMES] = {};
             uint32_t tpPendingFrame = 0; int tpW = 0, tpH = 0; float tpNear = 0, tpFar = 0;
@@ -171,7 +171,7 @@ namespace fsr {
             uint64_t lastTick = 0;
             uint32_t frames = 0;
             uint32_t sizeChanges = 0;
-            bool reconReset = false; int reconW = 0, reconH = 0;   // Reference 16.277
+            bool reconReset = false; int reconW = 0, reconH = 0;   // Reference 16.275
 
             // Reference 16.35
             float jitter[2] = {}, prevJitter[2] = {};
@@ -192,6 +192,7 @@ namespace fsr {
         TmaaUniforms g_tmaaU = {};
         enum : uint32_t { TU_PARAM = 1, TU_IN = 2, TU_OUT = 4, TU_BLM = 8, TU_ALL = 15 };
         constexpr uint32_t U_PS_GPARAM = 0, U_PS_GINPUTSIZE = 48, U_PS_GOUTPUTSIZE = 64, U_PS_GBLMPARM = 208;
+        uint32_t g_uOfs[4] = {U_PS_GPARAM, U_PS_GINPUTSIZE, U_PS_GOUTPUTSIZE, U_PS_GBLMPARM};   // Reference 16.265
         // Reference 16.41
         float g_tmaaBlock[14][4] = {};   // Reference 16.42
         void CaptureTmaaBlock(uint32_t ofs, const float* v, int vec4s, bool array) {
@@ -201,10 +202,10 @@ namespace fsr {
         }
         void CaptureTmaaUniform(uint32_t ofs, const float* v, bool array) {
             float* dst = nullptr; uint32_t bit = 0;
-            if (array && ofs == U_PS_GPARAM) { dst = g_tmaaU.param0; bit = TU_PARAM; }
-            else if (!array && ofs == U_PS_GINPUTSIZE) { dst = g_tmaaU.inSize; bit = TU_IN; }
-            else if (!array && ofs == U_PS_GOUTPUTSIZE) { dst = g_tmaaU.outSize; bit = TU_OUT; }
-            else if (!array && ofs == U_PS_GBLMPARM) { dst = g_tmaaU.blm; bit = TU_BLM; }
+            if (array && ofs == g_uOfs[0]) { dst = g_tmaaU.param0; bit = TU_PARAM; }
+            else if (!array && ofs == g_uOfs[1]) { dst = g_tmaaU.inSize; bit = TU_IN; }
+            else if (!array && ofs == g_uOfs[2]) { dst = g_tmaaU.outSize; bit = TU_OUT; }
+            else if (!array && ofs == g_uOfs[3]) { dst = g_tmaaU.blm; bit = TU_BLM; }
             if (!dst) return;
             memcpy(dst, v, 16);
             g_tmaaU.have |= bit;
@@ -214,7 +215,7 @@ namespace fsr {
         FgInputs g_fgInputs{};
         bool g_skipArmed = false, g_drawSkipped = false, g_fsrRanLastFrame = false, g_drawSkippedNow = false, g_auxDone = false;
         State* s = &g_state;
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
 #include "debug/fsr_debug_early.inc"
 #endif
 
@@ -261,7 +262,7 @@ namespace fsr {
                 else if (!strcmp(key, "dynres_cut_docked_max")) cfg.dynresCutDockedMax = atoi(value);
                 else if (!strcmp(key, "dynres_cut_handheld_min")) cfg.dynresCutHandheldMin = atoi(value);
                 else if (!strcmp(key, "dynres_cut_handheld_max")) cfg.dynresCutHandheldMax = atoi(value);
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
                 else if (ParseDebugKey(key, value, f)) {}
 #endif
             }
@@ -270,8 +271,8 @@ namespace fsr {
         bool g_configTooLarge = false;   // Reference 16.48
         void LoadConfig() {
             nn::fs::FileHandle h;
-            if (R_FAILED(nn::fs::OpenFile(&h, XC2FSR_SD_DIR "/config.ini", nn::fs::OpenMode_Read))) {
-                XLOG("config: " XC2FSR_SD_DIR "/config.ini not found, defaults\n");
+            if (R_FAILED(nn::fs::OpenFile(&h, XC1FSR_SD_DIR "/config.ini", nn::fs::OpenMode_Read))) {
+                XLOG("config: " XC1FSR_SD_DIR "/config.ini not found, defaults\n");
                 return;
             }
             long size = 0;
@@ -317,7 +318,7 @@ namespace fsr {
         PakEntry pakIndex[PAK_MAX];
         int pakCount = -2;                       // Reference 16.52
         std::atomic_flag pakLock = ATOMIC_FLAG_INIT;   // Reference 16.53
-        const char kPak[] = XC2FSR_SD_DIR "/shaders.pak";
+        const char kPak[] = XC1FSR_SD_DIR "/shaders.pak";
         void ReadPakIndex() {   // Reference 16.54
             nn::fs::FileHandle h;
             if (R_FAILED(nn::fs::OpenFile(&h, kPak, nn::fs::OpenMode_Read))) { pakCount = -1; return; }
@@ -350,7 +351,7 @@ namespace fsr {
         }
 
         // Reference 16.57
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
 #include "debug/fsr_debug_shaders.inc"
 #endif
         bool LoadShaderFile(uint32_t key, uint8_t* dst, uint32_t bytes, uint32_t crc XDBG(, const char* name, const char* suffix)) {
@@ -379,7 +380,7 @@ namespace fsr {
                 cat += ((size_t)f.controlBytes + 0xFF) & ~(size_t)0xFF;
             }
             if (!loaded) {
-                XLOG("FSR shaders missing or from another version (" XC2FSR_SD_DIR "/shaders.pak): FSR off, the game's TMAA kept\n");
+                XLOG("FSR shaders missing or from another version (" XC1FSR_SD_DIR "/shaders.pak): FSR off, the game's TMAA kept\n");
                 s->shadersMissing = true;
                 return false;
             }
@@ -418,7 +419,7 @@ namespace fsr {
             s->samplerPoolOffset = (s->texturePoolOffset + textureBytes + 0xFFF) & ~(size_t)0xFFF;
             const size_t samplerBytes = (size_t)(s->reservedSamplers + SAMPLER_COUNT) * s->samplerDescriptorSize;
             s->profOffset = (s->samplerPoolOffset + samplerBytes + 0xFFF) & ~(size_t)0xFFF;   // Reference 16.59
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
             s->probeOffset = s->profOffset; s->profOffset += PROBE_BYTES;
             s->gtOffset = s->profOffset + PROF_BYTES;
             s->tpOffset = s->gtOffset + GT_BYTES;
@@ -718,31 +719,18 @@ namespace fsr {
 
         void Stamp(NVNcommandBuffer* cmd, int label);   // Reference 16.100
 
-        // Reference 16.101
-#ifdef XC2FSR_DEBUG
-        // Reference 16.276
-        uint32_t g_altCycle = 0;
-        int AltPass(PassId p) {
-            const int slot = cfg.altShaders == 1 ? 1 : cfg.altShaders == 2 ? (int)(g_altCycle % 4u) : 0;
-            if (slot == 0) return -1;
-            static const PassId kBase[] = {PASS_PREPARE_REACTIVITY, PASS_PREPARE_REACTIVITY_NOLOCKS, PASS_PREPARE_INPUTS_TMAA_DEPTH, PASS_PREPARE_INPUTS,
-                                           PASS_TMAA_BLOOM_FSR, PASS_RCAS_ADAPT, PASS_SHADING_CHANGE_PYRAMID_FAST, PASS_ACCUMULATE_LI_BIL_SHARP};
-            for (int i = 0; i < (int)std::size(kBase); i++)
-                if (kBase[i] == p) return PASS_ALT_PREPARE_REACTIVITY_1 + i * 3 + slot - 1;
-            return -1;
-        }
-#endif
-        // Reference 16.280
+        // Reference 16.278
         constexpr int GROUP_STRIPS = 16;
         int StripWidth(PassId p, int gx) {
             switch (p) {
                 case PASS_PREPARE_INPUTS: case PASS_PREPARE_INPUTS_TMAA: case PASS_PREPARE_INPUTS_TMAA_DEPTH:
                 case PASS_PREPARE_REACTIVITY: case PASS_PREPARE_REACTIVITY_NOLOCKS:
                 case PASS_RCAS: case PASS_RCAS_ADAPT: case PASS_TMAA_BLOOM: case PASS_TMAA_BLOOM_RAW: case PASS_TMAA_BLOOM_FSR:
+                case PASS_TMAA_BLOOM_RAW_XCDE: case PASS_TMAA_BLOOM_FSR_XCDE:
                     return GROUP_STRIPS;
                 case PASS_ACCUMULATE: case PASS_ACCUMULATE_SHARP: case PASS_ACCUMULATE_LI: case PASS_ACCUMULATE_LI_SHARP:
                 case PASS_ACCUMULATE_LI_BIL: case PASS_ACCUMULATE_LI_BIL_SHARP: case PASS_ACCUMULATE_NL: case PASS_ACCUMULATE_NL_SHARP:
-                case PASS_ACCUMULATE_NL_BIL: case PASS_ACCUMULATE_NL_BIL_SHARP: {   // Reference 16.281
+                case PASS_ACCUMULATE_NL_BIL: case PASS_ACCUMULATE_NL_BIL_SHARP: {   // Reference 16.279
                     static const int kWidths[] = {16, 15, 17, 14, 18, 13, 19, 12, 20};
                     for (int w : kWidths)
                         if (gx % w == 0) return w;
@@ -752,11 +740,11 @@ namespace fsr {
                     return 0;
             }
         }
+
+        // Reference 16.101
         bool Dispatch(PassId p, const Frame& f, const Ubos& u, int gx, int gy, bool barrier = true) {
             const PassInfo& pass = kPasses[p];
-            const NVNprogram* program = &s->programs[p];
-            XDBG(if (const int alt = AltPass(p); alt >= 0) program = &s->programs[alt];)
-            nvn.CommandBufferBindProgram(f.cmd, program, NVN_SHADER_STAGE_COMPUTE_BIT);
+            nvn.CommandBufferBindProgram(f.cmd, &s->programs[p], NVN_SHADER_STAGE_COMPUTE_BIT);
             for (int i = 0; i < pass.count; i++) {
                 const PassBind& b = pass.binds[i];
                 XDBG(if (b.kind == BIND_STORAGE) {
@@ -881,35 +869,6 @@ namespace fsr {
             for (int i = 0; i < 24; i++) u[i] = v[i];
         }
 
-#ifdef XC2FSR_DEBUG
-        // Reference 16.275
-        void SweepNext() {
-            static Config base;
-            static int step = -1;
-            if (step < 0) base = cfg;
-            const int keepMode = cfg.mode;
-            cfg = base; cfg.mode = keepMode;
-            static const char* const kSteps[] = {"base", "thin locks off", "luma instability off", "merged LI off", "shading change off",
-                "shading change on (full)", "bloom off", "bloom original", "skip TMAA draw off", "history Catmull-Rom", "sharpening off",
-                "sharpening fixed"};
-            step = (step + 1) % (int)std::size(kSteps);
-            switch (step) {
-                case 1: cfg.thinFeatureLocks = 0; break;
-                case 2: cfg.lumaInstability = 0; break;
-                case 3: cfg.mergedLi = 0; break;
-                case 4: cfg.shadingChange = 0; break;
-                case 5: cfg.shadingChange = 1; break;
-                case 6: cfg.bloomSource = 0; break;
-                case 7: cfg.bloomSource = 1; break;
-                case 8: cfg.skipTmaaDraw = 0; break;
-                case 9: cfg.historyBilinear = 0; break;
-                case 10: cfg.fsrSharpening = 0; break;
-                case 11: cfg.fsrSharpening = 1; break;
-                default: break;
-            }
-            XLOG("sweep step %d: %s (next profile line)\n", step, kSteps[step]);
-        }
-#endif
         // Reference 16.111
         void ProfileBegin() {
             s->profSlot = (s->profSlot + 1) % PROF_SLOTS;
@@ -945,8 +904,6 @@ namespace fsr {
                     XDBG(for (int p = 0; p < PASS_COUNT; p++) if (s->profSum[p]) XLOG(" | %s %.0f", PassName(p), s->profSum[p] / f);)
                     XLOG(" | copy out %.0f\n", s->profSum[PROF_COPY] / f);
                 })
-                XDBG(if (!quick && cfg.profile && cfg.fsrSweep) SweepNext();)
-                XDBG(if (!quick && cfg.profile && cfg.altShaders == 2) { g_altCycle++; XLOG("alt slot %u (next profile line)\n", g_altCycle % 4u); })
                 for (int i = 0; i < PROF_LABELS; i++) s->profSum[i] = 0;
                 s->profTotal = 0; s->profFrames = 0;
             }
@@ -1006,9 +963,8 @@ namespace fsr {
             return f.xc2[0] >= 0 && f.xc2[1] >= 0 && f.xc2[2] >= 0 && f.xc2[3] >= 0;
         }
 
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
 #include "debug/fsr_debug_frame.inc"
-#include "debug/fsr_debug_dump.inc"
 #endif
         void RunFsr(game::TMAA* self, NVNcommandBuffer* cmd, const NVNtexture* target, int renderW, int renderH, int upW, int upH) {
             void* pm = game::PixlMan(self);
@@ -1016,7 +972,6 @@ namespace fsr {
             const NVNtexture* depth = game::DepthTexture(pm);
             const NVNtexture* mv = game::TextureOf(game::GetPixlObj(pm, game::PIXL_VELOCITY));
             const NVNtexture* reactive = nullptr;   // Reference 16.121
-            XDBG(if (cfg.respReactive) reactive = game::TextureOf(game::GetResponsiveAAMask(game::PixlMan(self)));)
             if (!color || !depth || !mv) { XDBG(g_diag.state = "FSR skipped: no color / depth / velocity";) return; }
             if (!BeginFrame(cmd)) { XDBG(g_diag.state = "FSR skipped: no command memory";) return; }
             nvnhook::MarkFsr(cmd);
@@ -1043,7 +998,6 @@ namespace fsr {
                 const float* j = reinterpret_cast<const float*>((const uint8_t*)view + game::View_Jitter);
                 // Reference 16.125
                 jx = j[0] * (float)renderW * JITTER_SCALE_X; jy = j[1] * (float)renderH * JITTER_SCALE_Y;
-                XDBG(if (cfg.jitterYFlip) jy = -jy; if (cfg.jitterXDouble == 4) jx = jy = 0.0f; else if (cfg.jitterXDouble) jx *= (cfg.jitterXDouble == 1 ? 2.0f : cfg.jitterXDouble == 2 ? -1.0f : -2.0f);)
                 const float cot = reinterpret_cast<const float*>((const uint8_t*)view + game::View_Projection)[5];
                 if (cot > 0.0f) fovY = 2.0f * atanf(1.0f / cot);
                 nearZ = game::Field<float>(view, game::View_Near);
@@ -1100,13 +1054,11 @@ namespace fsr {
             c.fDeltaTime = std::clamp(dt, 0.0f, 1.0f);
             s->frameIndex = reset ? 0.0f : s->frameIndex + 1.0f;
             c.fFrameIndex = s->frameIndex;
-            c.fVelocityFactor = 1.0f;   // Reference 16.282
+            c.fVelocityFactor = 1.0f;   // Reference 16.280
             c.fReactivenessScale = 1.0f;
             c.fShadingChangeScale = cfg.shadingChange ? 1.0f : 0.0f;   // Reference 16.131
-            XDBG(c.fShadingChangeScale *= (float)(1 << cfg.shadingScale);)
             c.fAccumulationAddedPerFrame = 1.0f / 3.0f;
             c.fMinDisocclusionAccumulation = -1.0f / 3.0f;
-            XDBG(DumpInputs(cmd, color, depth, mv, c, reset, nearZ, farZ, fovY, view);)
 
             uint32_t groups[2], offset[2], numAndMips[2];
             SpdSetup(groups, offset, numAndMips, renderW, renderH);
@@ -1129,7 +1081,7 @@ namespace fsr {
             dims.depthDims[0] = nvn.TextureGetWidth(depth); dims.depthDims[1] = nvn.TextureGetHeight(depth);   // Reference 16.132
             NativeUpsampleConstants(s->jitter, dims.nativeOffSq, dims.nativeBoxW, dims.nativeLanczosW);
             UniformConstants(c, dims.farthestDims[2], dims.farthestDims[3], dims.u);
-            const bool resetRecon = !fg::Enabled();   // Reference 16.278
+            const bool resetRecon = !fg::Enabled();   // Reference 16.276
             dims.u[23] = resetRecon ? 1.0f : 0.0f;
             // Reference 16.133
             const bool tmaaAux = g_drawSkippedNow && SetupTmaaAux(self, f, dims.xc2Tmaa, renderW, renderH);
@@ -1166,11 +1118,11 @@ namespace fsr {
             // Reference 16.140
             const int srcX = (renderW + 7) / 8, srcY = (renderH + 7) / 8;
             // Reference 16.141
-#ifndef XC2FSR_MERGED_LI
-#define XC2FSR_MERGED_LI 1
+#ifndef XC1FSR_MERGED_LI
+#define XC1FSR_MERGED_LI 1
 #endif
             // Reference 16.142
-            const bool mergedLi = XC2FSR_MERGED_LI && renderW == upW && renderH == upH XDBG(&& cfg.mergedLi);
+            const bool mergedLi = XC1FSR_MERGED_LI && renderW == upW && renderH == upH;
             if (mergedLi && !s->loggedColorFormat && nvn.TextureGetFormat(color) != NVN_FORMAT_R11G11B10F) {
                 XLOG("input color format 0x%x is not R11G11B10F: negative colors are not clamped by the native accumulate\n", nvn.TextureGetFormat(color));
                 s->loggedColorFormat = true;
@@ -1235,7 +1187,8 @@ namespace fsr {
                         if (cfg.bloomSource != lastSource) { g_hist.valid = false; g_hist.lastWritten = nullptr; lastSource = cfg.bloomSource; XLOG("bloom source %d\n", lastSource); }
                     }
                     bool ownHistory = false;   // Reference 16.151
-                    if (cfg.bloomSource == 1 && TmaaHistReady(MAX_RENDER_W, MAX_RENDER_H, !gameColor) && cw <= g_hist.w && ch <= g_hist.h && (gameColor || g_hist.color)) {
+                    const bool original = cfg.bloomSource == 1, xc2Bloom = cfg.bloomSource == 3;   // Reference 16.295
+                    if (original && TmaaHistReady(MAX_RENDER_W, MAX_RENDER_H, !gameColor) && cw <= g_hist.w && ch <= g_hist.h && (gameColor || g_hist.color)) {
                         const bool useGame = gameColor;   // Reference 16.152
                         // Reference 16.153
                         const bool reset = s->firstExecution || (self->flags & 1) || cw != g_hist.lastW || ch != g_hist.lastH ||
@@ -1265,7 +1218,7 @@ namespace fsr {
                         ownHistory = f.histOutImg >= 0;
                         g_hist.lastWritten = g_hist.valid && useGame ? hOut : nullptr;
                         XDBG(static int loggedMode = -1;
-                             if (loggedMode != (int)useGame) { loggedMode = useGame; XLOG("tmaa history (frame %u): color %s\n", s->frames, useGame ? "in TMAA's hdr[0/1]" : "in own textures"); })
+                        if (loggedMode != (int)useGame) { loggedMode = useGame; XLOG("tmaa history (frame %u): color %s\n", s->frames, useGame ? "in TMAA's hdr[0/1]" : "in own textures"); })
                     }
                     XDBG({   // Reference 16.156
                         const NVNtexture* cb6 = game::TextureOf(game::GetPixlObj(game::PixlMan(self), game::PIXL_BLOOM));
@@ -1286,7 +1239,7 @@ namespace fsr {
                         f.histPrev = -1; f.histOutImg = -1; f.velLenImg = -1; b.size[2] = 0; b.size[3] = 0;
                     }
                     u.bloom = PushUbo(&b, sizeof(b));
-                    ok = Dispatch(fsrBlend ? PASS_TMAA_BLOOM_FSR : PASS_TMAA_BLOOM_RAW, f, u, srcX, srcY);
+                    ok = Dispatch(fsrBlend ? (xc2Bloom ? PASS_TMAA_BLOOM_FSR : PASS_TMAA_BLOOM_FSR_XCDE) : (xc2Bloom ? PASS_TMAA_BLOOM_RAW : PASS_TMAA_BLOOM_RAW_XCDE), f, u, srcX, srcY);
                     if (ok) g_auxDone = true;
                     XDBG(g_diag.bloomExact = ok;)
                     XDBG(static bool logged = false;
@@ -1407,62 +1360,111 @@ namespace fsr {
     int WindowCropY() { return g_cropY; }
     bool WindowCropped() { return g_cropped; }
 
+    HOOK_DEFINE_INLINE(ViewportDefault) {   // Reference 16.180
+        static void Callback(exl::hook::InlineCtx* ctx) {
+            float* wh = reinterpret_cast<float*>(ctx->X[20] + game::Viewport_Ctx_Size);
+            wh[0] = (float)DISPLAY_W; wh[1] = (float)DISPLAY_H;
+            XDBG(XLOG("default viewport size at %p\n", wh);)
+        }
+    };
+
+    // Reference 16.285
+    namespace crop {
+        bool onMain = true;          // Reference 16.287
+        float last[6] = {};          // Reference 16.289
+        bool IsFull(const float* vp) { return vp[0] == 0.0f && vp[1] == 0.0f && vp[2] == (float)DISPLAY_W && vp[3] == (float)DISPLAY_H; }
+    }
+    HOOK_DEFINE_TRAMPOLINE(GrlibSetViewport) {
+        static void Callback(const float* vp) {
+            if (!g_cropHandheld || !vp) { Orig(vp); return; }
+            for (int i = 0; i < 6; i++) crop::last[i] = vp[i];
+            if (crop::onMain && crop::IsFull(vp)) {
+                const float cropped[6] = {0.0f, 0.0f, 1280.0f, 720.0f, vp[4], vp[5]};
+                Orig(cropped);
+                return;
+            }
+            Orig(vp);
+        }
+    };
+    // Reference 16.288
+    HOOK_DEFINE_TRAMPOLINE(GrlibEndRegisterTarget) {
+        static void Callback() {
+            Orig();
+            if (!g_cropHandheld) { crop::onMain = true; return; }
+            const uint8_t* state = **reinterpret_cast<uint8_t* const* const*>(game::Main() + game::GrlibState_Got);
+            using GetMain = const uint8_t* (*)();
+            const uint8_t* mainTarget = reinterpret_cast<GetMain>(game::Main() + game::GrlibState_GetMainRenderTarget)();
+            const bool was = crop::onMain;
+            crop::onMain = *reinterpret_cast<const uint8_t* const*>(state + game::GrlibState_Color0) == mainTarget + game::GrlibTarget_ColorRef;
+            if (was != crop::onMain && crop::IsFull(crop::last)) {   // Reference 16.290
+                const float cropped[6] = {0.0f, 0.0f, 1280.0f, 720.0f, crop::last[4], crop::last[5]};
+                GrlibSetViewport::Orig(crop::onMain ? cropped : crop::last);
+            }
+        }
+    };
+
+    // Reference 16.291
+    HOOK_DEFINE_INLINE(GsBlurUv) {
+        static void Callback(exl::hook::InlineCtx* ctx) {
+            if (!g_cropHandheld) return;
+            const uint8_t* view = reinterpret_cast<const uint8_t*>(ctx->X[22]);
+            const uint8_t* rt = view ? *reinterpret_cast<const uint8_t* const*>(view + 8) : nullptr;
+            if (rt && *reinterpret_cast<const void* const*>(rt + 16)) return;
+            float* uv = reinterpret_cast<float*>(ctx->X[9]);
+            float k = 1280.0f / (float)DISPLAY_W;
+            XDBG(if (cfg.debug1080p & 2048) k = 1.0f / k;)
+            uv[0] = k; uv[1] = k;
+        }
+    };
+
+    // Reference 16.296
+    HOOK_DEFINE_INLINE(CaptureMainUv) {
+        static void Callback(exl::hook::InlineCtx* ctx) {
+            if (!g_cropHandheld) return;
+            float* scale = reinterpret_cast<float*>(ctx->X[2]);
+            scale[0] *= 1280.0f / (float)DISPLAY_W;
+            scale[1] *= 720.0f / (float)DISPLAY_H;
+        }
+    };
+
     void Patch1080p() {
         auto put = [](uintptr_t offset, uint32_t inst) { exl::patch::CodePatcher p(offset); p.Write<uint32_t>(inst); };
         put(game::Display_Width, 0x5280F015);    // Reference 16.177
         put(game::Display_Height, 0x52808716);   // Reference 16.178
         // Reference 16.179
         XDBG(const int skip = cfg.debug1080p;
-             if (skip) XLOG("debug_1080p %d: left out:%s%s%s%s%s\n", skip, skip & 1 ? " (1: layout 1920x1080 instead)" : "", skip & 2 ? " buffer layout 1288x728" : "",
-                       skip & 4 ? " default viewport" : "", skip & 8 ? " beginSetup hook" : "", skip & 16 ? " ptlib projection 1280x720" : "");)
-        XDBG(if (!(skip & 4))) {
-            put(game::Viewport_Width, 0x52A89E08);   // Reference 16.180
-            put(game::Viewport_Height, 0x52A890E8);  // Reference 16.181
-        }
-        put(game::ViLayer_Size, 0xD2C08708);     // Reference 16.182
-        put(game::ViLayer_SizeLow, 0xF280F008);  // Reference 16.183
-#ifdef XC2FSR_SCREEN_FULL
+             if (skip) XLOG("debug_1080p %d: left out:%s%s%s%s%s%s%s\n", skip, skip & 1 ? " (1: layout 1920x1080 instead)" : "", skip & 2 ? " buffer layout 1288x728" : "",
+                       skip & 4 ? " default viewport" : "", skip & 8 ? " beginSetup hook" : "", skip & 128 ? " layer group rects" : "", skip & 256 ? " linked layout scale" : "", skip & 512 ? " window frame borders" : "");)
+        XDBG(if (!(skip & 4))) ViewportDefault::InstallAtOffset(game::Viewport_AfterStore);
+        put(game::ViLayer_Adrp, game::ViLayer_Inst[0]);    // Reference 16.182
+        put(game::ViLayer_Load, game::ViLayer_Inst[1]);
+        put(game::ViLayer_Store, game::ViLayer_Inst[2]);   // Reference 16.183
+#ifdef XC1FSR_SCREEN_FULL
         // Reference 16.184
         put(game::Screen_Width, 0x5280F000);     // Reference 16.185
         put(game::Screen_Height, 0x52808700);    // Reference 16.186
 #else
         // Reference 16.187
         XDBG(if (skip & 1) {   // Reference 16.188
-            put(game::PixlMem_RootWidthCall, 0x5280F000);    // Reference 16.189
-            put(game::PixlMem_RootHeightCall, 0x52808700);   // Reference 16.190
+            for (const uintptr_t at : game::PixlMem_RootWidthCalls) put(at, 0x5280F000);    // Reference 16.189
+            for (const uintptr_t at : game::PixlMem_RootHeightCalls) put(at, 0x52808700);   // Reference 16.190
         } else if (!(skip & 2))) {
-            put(game::PixlMem_RootWidthCall, 0x5280A100);    // Reference 16.191
-            put(game::PixlMem_RootHeightCall, 0x52805B00);   // Reference 16.192
+            for (const uintptr_t at : game::PixlMem_RootWidthCalls) put(at, 0x5280A100);    // Reference 16.191
+            for (const uintptr_t at : game::PixlMem_RootHeightCalls) put(at, 0x52805B00);   // Reference 16.192
         }
 #endif
-        // Reference 16.193
-        XDBG(if (!(cfg.debug1080p & 16))) {
-            put(game::PtlOrtho_LoadW, 0x5280A009);   // Reference 16.194
-            put(game::PtlOrtho_CvtW, 0x1E230120);    // Reference 16.195
-            put(game::PtlOrtho_LoadH, 0x52805A09);   // Reference 16.196
-            put(game::PtlOrtho_CvtH, 0x1E230122);    // Reference 16.197
-        }
-        // Reference 16.198
-        XDBG(if (!(cfg.debug1080p & 32))) {   // Reference 16.199
-            for (const uintptr_t at : {game::PtlBlur_CopyRectA, game::PtlBlur_CopyRectB}) {
-                put(at + 0, 0x5280A009);    // Reference 16.200
-                put(at + 4, 0x52805A0A);    // Reference 16.201
-                put(at + 8, 0x1E230120);    // Reference 16.202
-                put(at + 12, 0x1E230141);   // Reference 16.203
-            }
-        }
-        // Reference 16.256
-        XDBG(if (!(cfg.debug1080p & 64))) {
-            put(game::PtlQuad_LoadW0, 0x5280A009);  put(game::PtlQuad_LoadW0 + 4, 0x1E230120);
-            put(game::PtlQuad_LoadH0, 0x52805A09);  put(game::PtlQuad_LoadH0 + 4, 0x1E230121);
-            put(game::PtlQuad_LoadW1, 0x5280A009);  put(game::PtlQuad_LoadW1 + 8, 0x1E230123);
-            put(game::PtlQuad_LoadH1, 0x52805A09);  put(game::PtlQuad_LoadH1 + 8, 0x1E230120);
-        }
         // Reference 16.264
         XDBG(if (!(cfg.debug1080p & 128))) {
-            put(game::LayerRect_LoadX, 0xBD455101);  put(game::LayerRect_LoadY, 0xBD455501);
-            put(game::LayerRect_LoadR, 0xBD455101);  put(game::LayerRect_LoadB, 0xBD455501);
+            put(game::LayerRect_LoadW, game::LayerRect_LoadW_Layout);
+            put(game::LayerRect_LoadH, game::LayerRect_LoadH_Layout);
         }
+        // Reference 16.283
+        XDBG(if (!(cfg.debug1080p & 256))) put(game::LayerGrp_EndLinkInvScale, game::LayerGrp_EndLinkInvScale_One);
+        XDBG(if (!(cfg.debug1080p & 512))) put(game::LayerMesh_WinHeightNdc, game::LayerMesh_WinHeightNdc_One);   // Reference 16.284
+        XDBG(if (!(cfg.debug1080p & 1024))) { GrlibSetViewport::InstallAtOffset(game::GrlibState_SetViewport); GrlibEndRegisterTarget::InstallAtOffset(game::GrlibState_EndRegisterTarget); GsBlurUv::InstallAtOffset(game::LayerGsBlur_UvStored); CaptureMainUv::InstallAtOffset(game::DrPixl_CaptureMainUvSet); }   // Reference 16.286
+        // Reference 16.297
+        put(game::LayerManager_ScreenWidth, 0x52A89408);  put(game::LayerManager_ScreenWidth + 4, 0x1E270100);  put(game::LayerManager_ScreenWidth + 8, 0xD65F03C0);
+        put(game::LayerManager_ScreenHeight, 0x52A88688); put(game::LayerManager_ScreenHeight + 4, 0x1E270100); put(game::LayerManager_ScreenHeight + 8, 0xD65F03C0);
         // Reference 16.204
         XDBG(if (!(skip & 8))) DrManBeginSetup::InstallAtOffset(game::DrMan_BeginSetup);
         DrManSizesInit::InstallAtOffset(game::DrMan_SizesInit);
@@ -1643,7 +1645,7 @@ namespace fsr {
     HOOK_DEFINE_TRAMPOLINE(SetF32SetVec4) {
         static void Callback(void* self, uint32_t ofs, const float* v) {
             XDBG(DebugVec4(ofs, v);)   // Reference 16.216
-            if (g_inTmaa && v && ofs == 208) { g_tmaaBlmScale = v[0]; g_tmaaBlmSet = true; }
+            if (g_inTmaa && v && ofs == g_uOfs[3]) { g_tmaaBlmScale = v[0]; g_tmaaBlmSet = true; }
             if (g_inTmaa && v) CaptureTmaaUniform(ofs, v, false);
             if (g_inTmaa && v) CaptureTmaaBlock(ofs, v, 1, false);
             Orig(self, ofs, v);
@@ -1666,9 +1668,21 @@ namespace fsr {
         }
     };
     float EventFrame();
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
 #include "debug/fsr_debug_hooks.inc"
 #endif
+    // Reference 16.266
+    HOOK_DEFINE_TRAMPOLINE(UniformOfs) {
+        static int Callback(const void* shader, uint32_t block, const char* name) {
+            const int ofs = Orig(shader, block, name);
+            if (g_inTmaa && name && ofs >= 0) {
+                static const char* const kNames[4] = {"gParam[0]", "gInputSize", "gOutputSize", "gBlmParm"};
+                for (int i = 0; i < 4; i++) if (!strcmp(name, kNames[i])) g_uOfs[i] = (uint32_t)ofs;
+            }
+            XDBG(DebugUniformOfs(name, block, ofs);)
+            return ofs;
+        }
+    };
     // Reference 16.218
     HOOK_DEFINE_TRAMPOLINE(MotionBlurRender) {
         static void Callback(void* self) {
@@ -1697,7 +1711,7 @@ namespace fsr {
         static void Callback(exl::hook::InlineCtx* ctx) {
             if (g_secondaryView) return;
             // Reference 16.221
-            OnTmaaDrawn(reinterpret_cast<game::TMAA*>(ctx->X[19]), *reinterpret_cast<const uint8_t*>(ctx->X[26] + game::TmaaParm_ColorCopyOut) != 0);
+            OnTmaaDrawn(reinterpret_cast<game::TMAA*>(ctx->X[19]), *reinterpret_cast<const uint8_t*>(ctx->X[game::TmaaParm_Reg] + game::TmaaParm_ColorCopyOut) != 0);
         }
     };
 
@@ -1711,6 +1725,7 @@ namespace fsr {
         JitterOn::InstallAtOffset(game::ViewWork_Begin_TmaaOnCheck);
         TmaaSharpness::InstallAtOffset(game::PostParm_GetTMAASharpness);
         MotionBlurRender::InstallAtOffset(game::MotionBlur2_Render);
+        UniformOfs::InstallAtOffset(game::Grlib_GetUniformBlockValOfs);
         GpuCostUpdate::InstallAtOffset(game::DrCalcGpuCost_Update);
         GpuCostInput::InstallAtOffset(game::DrCalcGpuCost_Update + 0x18);   // Reference 16.222
         XDBG(InstallDebugHooks();)   // Reference 16.223
@@ -1776,6 +1791,7 @@ namespace fsr {
 
     // Reference 16.226
     float EventFrame() {
+        if (!game::Ported(game::EventFrameMan_Got)) return fps::EventActive() ? fps::CutsceneFrame() : -1;   // Reference 16.282
         if (!fps::EventActive()) return -1;
         const uint8_t* fm = *reinterpret_cast<uint8_t* const*>(game::Main() + game::EventFrameMan_Got);
         return fm ? *reinterpret_cast<const float*>(fm + game::EventFrameMan_Frame) : -1;
@@ -1832,7 +1848,7 @@ namespace fsr {
         }
         XDBG(GameStamp(game::CurrentCommandBuffer(), GT_DRAWN);)
         if (cfg.mode == MODE_TMAA || cfg.mode == MODE_TMAA_SHARP) { XDBG(g_diag.state = "TMAA (game)";) return; }
-        if (cfg.mode == MODE_NO_AA XDBG(|| cfg.showInput)) { CopyInputOut(self, colorCopyOut XDBG(, log)); XDBG(g_diag.state = "no AA: input copied";) return; }
+        if (cfg.mode == MODE_NO_AA) { CopyInputOut(self, colorCopyOut XDBG(, log)); XDBG(g_diag.state = "no AA: input copied";) return; }
         NVNcommandBuffer* cmd = game::CurrentCommandBuffer();
         // Reference 16.237
         const NVNtexture* target = colorCopyOut ? game::TextureOf(game::GetPixlObj(game::PixlMan(self), game::PIXL_COLOR_COPY))
@@ -1907,12 +1923,18 @@ namespace fsr {
     void LoadBootConfig() {
         if (xlog::MountSd()) LoadConfig();
         XDBG(xlog::Start(cfg.log != 0);)
-        XLOG("xc2fsr: XC2 3.0.1, FSR 3.1 upscaler | boot: output_1080p %d, frame_generation %d\n", cfg.output1080p, cfg.frameGeneration);
+        XLOG("xc1fsr: Xenoblade Chronicles DE, FSR 3.1 upscaler | boot: output_1080p %d, frame_generation %d\n", cfg.output1080p, cfg.frameGeneration);
     }
 
     void BootMemory() {
-        arena = static_cast<uint8_t*>(boot::GameHeap(ARENA_BYTES));
-        if (arena) XLOG("FSR arena: %lu MB from the game's heap\n", (unsigned long)(ARENA_BYTES >> 20));
+        uintptr_t block = 0;   // Reference 16.281
+        if (R_SUCCEEDED(nn::os::AllocateMemoryBlock(&block, ARENA_BYTES)) && block) {
+            arena = reinterpret_cast<uint8_t*>(block);
+            XLOG("FSR arena: %lu MB outside the C heap\n", (unsigned long)(ARENA_BYTES >> 20));
+        } else {
+            arena = static_cast<uint8_t*>(boot::GameHeap(ARENA_BYTES));
+            if (arena) XLOG("FSR arena: %lu MB from the game's heap\n", (unsigned long)(ARENA_BYTES >> 20));
+        }
         menu::SetGpuMemory(GpuMemory(menu::GpuBytes()));   // Reference 16.248
         XDBG(LogMemory("boot");)
     }
@@ -1965,7 +1987,7 @@ namespace fsr {
             {"dynres_cut_handheld_min", KEY_INT, &cfg.dynresCutHandheldMin}, {"dynres_cut_handheld_max", KEY_INT, &cfg.dynresCutHandheldMax},
             {"output_1080p", KEY_INT, &cfg.output1080p}, {"stats_overlay", KEY_INT, &cfg.statsOverlay}, {"motion_blur", KEY_INT, &cfg.motionBlur}, {"anisotropic_filtering", KEY_INT, &cfg.anisotropy}, {"frame_generation", KEY_INT, &cfg.frameGeneration},
             {"fg_mode", KEY_INT, &cfg.fgMode}, {"fg_multiplier", KEY_INT, &cfg.fgMultiplier}, {"vsync_interval", KEY_INT, &cfg.vsyncInterval},
-#ifdef XC2FSR_DEBUG
+#ifdef XC1FSR_DEBUG
 #include "debug/fsr_debug_keys.inc"
 #endif
         };
@@ -1980,7 +2002,7 @@ namespace fsr {
 
     // Reference 16.254
     bool SaveConfig() {
-        constexpr const char* PATH = XC2FSR_SD_DIR "/config.ini";
+        constexpr const char* PATH = XC1FSR_SD_DIR "/config.ini";
         static char in[CONFIG_MAX_BYTES], out[CONFIG_MAX_BYTES * 2];
         long inSize = 0;
         nn::fs::FileHandle h;
