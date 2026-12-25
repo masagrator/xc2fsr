@@ -1,6 +1,6 @@
 # xc2fsr
 
-Presenting to you exlaunch plugin injecting FSR 3.1 to Xenoblade Chronicles 2 3.0.1 (both Global and Japanese releases are supported), tested on 4GB Nintendo Switch. If it doesn't work on emulator, i don't care.
+Presenting to you exlaunch plugin injecting FSR 3.1 to Xenoblade Chronicles 2 3.0.1 (both Global and Japanese releases are supported, Japanese must change titleid folder name to match its titleid), tested on 4GB Nintendo Switch. If it doesn't work on emulator, i don't care.
 
 Features:
 
