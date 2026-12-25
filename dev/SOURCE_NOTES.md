@@ -4826,6 +4826,48 @@ it. Multiply by the layout size instead: ldr s1,[x8,#1360] (bd455101) / [x8,#136
 ratios written after (+332/+336/+396) are unit-free. Verified live by poking the four instructions (p360 work).
 ```
 
+#### 16.283
+`put(game::AdjustScreen_Width, 0x5280A008);`
+
+```text
+UI code that works in layout units (1280x720) got the display size from the layer system (1920x1080):
+ui::UIUtil::adjustScreen (keeps talk balloons / popups inside the screen, used by GfMenuFieldPosAdapter, UIObjectPosPlugin,
+UIObjectArrangePlugin) let boxes run over the right / bottom edge (report: Gramps' text boxes in the Blade Resonance tutorial,
+Pyra's Heart-to-Heart). fcvtzs w8,s0 -> mov w8,#1280 / #720. ui::UIUtil::getScreenWidth / Height (fade, slide-in controls,
+jog ring, blade book) -> return 1280 / 720. NOT the layer getters themselves: the layer matrices need the real size.
+```
+
+#### 16.284
+`HOOK_DEFINE_TRAMPOLINE(ReductionBuffer) {`
+
+```text
+Extra 3D views (ml::ScnRenderDrSysParmAcc::createAddRenderView: event::OffscrManager::createScreen, UI screens) have their own
+base size, but the game's cost object has ONE scale, which we compute for the main view. With output_1080p that is 67 % of
+1920x1080, so a 1280x720 view became 864x488 (report: Blade Resonance blurry). For views other than the main one the scale is
+the wanted height / 720, and the byte we force on (now 2 instead of 1) counts as off again = the game's own rule.
+```
+
+#### 16.285
+`static uint32_t mainSeen = 0;`
+
+```text
+one view per frame goes through FSR: the main view (DrMan + 0x440), or, when the main view hasn't been drawn for more than
+4 presents (event shows only its offscreen view), a view at least 512 wide. A change of view restarts FSR's history. Before, both
+a main view and a 1280 wide extra view went through the same FSR state
+```
+
+#### 16.286
+`template <bool vertical> void InsetCaps(const uint8_t* mesh, uint8_t* const* arg) {`
+
+```text
+Dark vertical line at the right end of menu title plates (user screenshot 2026-12-24, System menu, x 599 of 1280, 1 pixel wide).
+3-slice bars (layer::LayerObjMesh::setUniformWinGaX: left cap, right cap, tiled middle, one texture each) are drawn with ONE sampler:
+number 7 = repeat in U, clamp in V (GaY: 8 = the other way), needed by the middle only. At 1.5x the linear filter at a cap's outer
+pixel takes 1/6 of the texel beyond the edge = the cap's other side (colour without its alpha: dark). The caps' UV transforms are
+moved in by exactly what would be sampled outside: 0.5 - 0.5 / (pixels per texel) texels; 0 at 1:1 (720p, handheld crop).
+Not done: 9-slice windows (sampler 1 = repeat), no report.
+```
+
 #### 17.1
 `#ifdef XC2FSR_DEBUG`
 
@@ -6647,6 +6689,40 @@ what the module may do with this main (game.cpp DetectMode, decided once in exl_
 fw::MovieManager (1.0.0 -> 3.0.1, map_old.py, whole windows equal): open(IAllocator*, unsigned) 0x18F040 -> 0x191E54,
 open(IAllocator*, int, int, unsigned) 0x18F25C -> 0x192070, close() 0x18F150 -> 0x191F64, isplaying() 0x18F63C ->
 0x192434 (player +0x30, null -> false; else its vtable +0x68).
+```
+
+#### 20.110
+`constexpr size_t DrMan_MainSizes = 0x440;`
+
+```text
+DrMan: view infos of 0x40 bytes from +0x440, 0 = main view; +0x5B8 points to the current one (endSetup sets it to view 0)
+```
+
+#### 20.111
+`constexpr uintptr_t PostParm_IsReductionBuffer = 0x7A13EC;`
+
+```text
+ml::DrPixlPostParm::isReductionBuffer(DrCalcGpuCost const*, bool, int baseW, int baseH) (1.0.0 0x85C970), called per view by
+DrMan::beginSetup (3.0.1 0x71C240). parm +0xFB2 reduction on, +0xFB8/+0xFBC its own scale; cost +0 auto, +0x20/+0x24 scale
+```
+
+#### 20.112
+`constexpr uintptr_t AdjustScreen_Width = 0x697A94;`
+
+```text
+ui::UIUtil::adjustScreen(Rect<short>&) 0x697A54 (1.0.0 0x6FAA7C): the two fcvtzs w8, s0 (1e380008) after the layer getters
+0x8269EC / 0x826A04. getScreenWidth 0x697CA8 (1.0.0 0x6FACFC), getScreenHeight 0x697CD4 (0x6FAD28)
+```
+
+#### 20.113
+`constexpr uintptr_t LayerMesh_WinGaX = 0x82F194, LayerMesh_WinGaY = 0x82F388;`
+
+```text
+layer::LayerObjMesh::setUniformWinGaX / GaY(LayerArgMdlRenInf&, bool) (1.0.0 0x903C48 / 0x903E3C). Mesh +0x170 display box (floats),
++0x298 resource, its +0x30 data; arg +0x28 LyrMeshData (+4 = offset of the u16 sizes in the data: X: cap w, h, right cap w, -, middle w;
+Y: w, top h, -, bottom h, -, middle h), arg +0x30 = uniform write pointer, moved by 0x120. Block: 3 rects of 0x10.., UV transforms
+(scale xy, offset xy) at +0x90, +0xA0 (caps), +0xB0 (middle). Sampler per window kind: 1.0.0 table 0xF66FC0, samplers made in
+LayerShdManager::createRenderWork (+0xC0 + n * 0x20)
 ```
 
 ## 21. source/program/gputrace.hpp
